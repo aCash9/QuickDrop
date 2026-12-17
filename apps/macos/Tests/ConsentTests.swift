@@ -1,0 +1,389 @@
+import CryptoKit
+import Foundation
+
+@main
+struct ConsentTests {
+    static var checks = 0
+    static func check(_ value: Bool, _ message: String) {
+        precondition(value, message); checks += 1
+    }
+    static func rejects(_ message: String, _ action: () throws -> Void) {
+        do { try action(); fatalError(message) } catch { checks += 1 }
+    }
+    final class Rig {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("quickdrop-consent-\(UUID())")
+        let suite = "quickdrop-consent-\(UUID())"
+        let sender = MacSigningIdentity(testKey: P256.Signing.PrivateKey())
+        let receiver = MacSigningIdentity(testKey: P256.Signing.PrivateKey())
+        var now: TimeInterval = 100
+        var space: Int64? = 1_000_000_000
+        var handshake: MacTrustHandshake!
+        var engine: ManifestReceiver!
+        var store: MacTrustStore!
+        var sessionId = ""
+        var defaults: UserDefaults!
+        var recovery: URL { root.appendingPathComponent("state/records.json") }
+        init() throws {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defaults = UserDefaults(suiteName: suite)!
+            store = MacTrustStore(defaults: defaults)
+            handshake = MacTrustHandshake(identity: receiver, store: store, clock: { [unowned self] in now })
+            try pair()
+            engine = try newEngine()
+        }
+        deinit { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        func newEngine() throws -> ManifestReceiver {
+            try ManifestReceiver(identity: receiver, trust: handshake, directory: root, recovery: recovery,
+                capacity: { [unowned self] in space }, clock: { [unowned self] in now })
+        }
+        func pair() throws {
+            let hello = try TrustWire.canonical(["senderKey": TrustWire.encode(sender.publicKey), "senderName": TrustWire.encode(Data("Phone".utf8)),
+                                               "senderNonce": try TrustWire.random(), "senderVerification": "compare"])
+            let reply = try handshake.hello(hello, tlsPin: String(repeating: "a", count: 64), receiverName: "Mac") { _, _, reply in reply(true) }
+            let transcript = try TrustWire.open(reply, operation: "challenge", key: receiver.publicKey)
+            sessionId = try TrustWire.parse(transcript, keys: TrustWire.transcriptKeys)["sessionId"] as! String
+            _ = try handshake.authenticate(TrustWire.envelope("authenticate", payload: transcript, signer: sender))
+        }
+        func signed(_ op: String, _ fields: [String: Any]) throws -> Data {
+            try TrustWire.envelope(op, payload: TrustWire.canonical(fields), signer: sender)
+        }
+        func offer(_ manifest: TransferManifest, transfer: String? = nil) throws -> ManifestReceiver.Offer {
+            try engine.begin(signed("offers", ["files": manifest.files.map(\.object), "manifestHash": manifest.hash,
+                                              "sessionId": sessionId, "transferId": try transfer ?? TrustWire.random()]))
+        }
+        func approve(_ offer: ManifestReceiver.Offer) throws -> String {
+            let (status, body) = try engine.finish(offer, decision: "accepted")
+            check(status == 201, "approved")
+            let fields = try TrustWire.parse(TrustWire.open(body, operation: "offers", key: receiver.publicKey),
+                keys: ["expiresIn", "grantId", "manifestHash", "sessionId", "transferId"])
+            return fields["grantId"] as! String
+        }
+        func upload(_ offer: ManifestReceiver.Offer, grant: String, index: Int = 0, data: Data,
+                    interrupt: (() throws -> Void)? = nil) throws -> (Int, Data, URL?) {
+            let file = offer.consent.manifest.files[index]
+            let proof = try signed("files", ["fileId": file.fileId, "grantId": grant, "manifestHash": offer.consent.manifest.hash,
+                                             "sessionId": sessionId, "transferId": offer.transferId])
+            var read = false
+            return try engine.upload(proof, length: file.size) {
+                if read { return nil }; read = true
+                try interrupt?()
+                return data.isEmpty ? nil : data
+            }
+        }
+    }
+    static func manifest(_ names: [String] = ["photo.jpg"], data: Data = Data("original".utf8)) throws -> TransferManifest {
+        let files: [[String: Any]] = try names.map { ["fileId": try TrustWire.random(), "digest": TrustWire.hash(data),
+                                                     "name": TrustWire.encode(Data($0.utf8)), "size": data.count] }
+        return try parsed(files)
+    }
+    static func parsed(_ files: [[String: Any]]) throws -> TransferManifest {
+        let bytes = try JSONSerialization.data(withJSONObject: files, options: [.sortedKeys, .withoutEscapingSlashes])
+        return try TransferManifest(files, hash: TrustWire.hash(bytes))
+    }
+    static func main() async throws {
+        if let address = ProcessInfo.processInfo.environment["QUICKDROP_TEST_ENDPOINT"],
+           let pin = ProcessInfo.processInfo.environment["QUICKDROP_TEST_PIN"],
+           let endpoint = URL(string: address) {
+            let wrong = PhoneUpload(endpoint: endpoint, pin: String(repeating: "0", count: 64))
+            defer { wrong.close() }
+            do {
+                try await wrong.requireManifestSupport()
+                fatalError("Incorrect TLS pin accepted")
+            } catch { print("Incorrect TLS pin rejected") }
+            let correct = PhoneUpload(endpoint: endpoint, pin: pin)
+            defer { correct.close() }
+            try await correct.requireManifestSupport()
+            print("Matching TLS pin accepted")
+        }
+        check(UploadListener.discoveryFields(fingerprint: "pin", supportsV2: true) ==
+              ["id": "pin", "versions": "1,2"], "advertise both versions when ready")
+        check(UploadListener.discoveryFields(fingerprint: "pin", supportsV2: false) ==
+              ["id": "pin"], "omit v2 when unavailable")
+        let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String: Any]
+        for vector in fixture["vectors"] as! [[String: Any]] where vector["operation"] as? String == "offers" {
+            let payload = vector["payload"] as! [String: Any]
+            if let files = payload["files"], let hash = payload["manifestHash"] as? String {
+                let manifest = try TransferManifest(files, hash: hash)
+                check(!manifest.files.isEmpty, "shared manifest fixture")
+            }
+        }
+        let decision = ConsentDecision()
+        let waiter = Task { await decision.value() }
+        DispatchQueue.concurrentPerform(iterations: 100) { i in decision.resolve(i % 2 == 0 ? "accepted" : "declined") }
+        let first = await waiter.value
+        decision.resolve("expired")
+        check(await decision.value() == first, "exactly one concurrent decision")
+        let expired = ConsentDecision(); expired.resolve("expired"); expired.resolve("accepted")
+        check(await expired.value() == "expired", "late acceptance cannot revive expiry")
+        for name in ["..", ".", "a/b", "a\\b", "bad\nname", String(repeating: "x", count: 256)] {
+            rejects("unsafe basename") { _ = try manifest([name]) }
+        }
+        let valid = try manifest()
+        var files = valid.files.map(\.object)
+        files.append(files[0]); rejects("duplicate IDs") { _ = try parsed(files) }
+        files = valid.files.map(\.object); files[0]["size"] = true
+        rejects("boolean size") { _ = try parsed(files) }
+        files[0]["size"] = 1_073_741_825; rejects("file limit") { _ = try parsed(files) }
+        rejects("wrong manifest hash") { _ = try TransferManifest(valid.files.map(\.object), hash: String(repeating: "0", count: 64)) }
+        do {
+            let r = try Rig()
+            r.space = 0
+            rejects("preflight low storage") { _ = try r.offer(valid) }
+            r.space = nil
+            let unknown = try r.offer(valid)
+            check(unknown.consent.storageUnknown, "unknown capacity disclosed")
+            let declined = try r.engine.finish(unknown, decision: "declined")
+            check(declined.0 == 403, "decline")
+            rejects("duplicate decision") { _ = try r.engine.finish(unknown, decision: "accepted") }
+            r.space = 1_000_000_000
+            let timeout = try r.offer(valid)
+            r.now += 61
+            check(try r.engine.finish(timeout, decision: "accepted").0 == 403, "timeout wins late accept")
+            let offer = try r.offer(valid)
+            rejects("one pending per peer") { _ = try r.offer(valid) }
+            let grant = try r.approve(offer)
+            rejects("one live grant per peer") { _ = try r.offer(valid) }
+            let output = try r.upload(offer, grant: grant, data: Data("original".utf8))
+            check(try Data(contentsOf: output.2!) == Data("original".utf8), "published matching bytes")
+            try PhoneUpload.validateReceipt(output.1, metadata: valid.files[0], manifestHash: valid.hash, transferId: offer.transferId,
+                sessionId: r.sessionId, receiverKey: r.receiver.publicKey, senderId: r.sender.deviceId)
+            checks += 1
+            rejects("wrong receipt binding") {
+                try PhoneUpload.validateReceipt(output.1, metadata: valid.files[0], manifestHash: valid.hash, transferId: try TrustWire.random(),
+                    sessionId: r.sessionId, receiverKey: r.receiver.publicKey, senderId: r.sender.deviceId)
+            }
+            let repeatOutput = try r.upload(offer, grant: grant, data: Data("ignored".utf8))
+            check(repeatOutput.0 == 200 && repeatOutput.1 == output.1 && repeatOutput.2 == nil, "completed ID never republishes")
+            let rebuilt = try r.newEngine()
+            let query = try r.signed("receipts", ["manifestHash": valid.hash, "sessionId": r.sessionId, "startIndex": 0, "transferId": offer.transferId])
+            let page = try TrustWire.parse(TrustWire.open(rebuilt.control(query, operation: "receipts"), operation: "receipts", key: r.receiver.publicKey),
+                keys: ["manifestHash", "nextIndex", "receipts", "sessionId", "startIndex", "transferId"])
+            check((page["receipts"] as? [Any])?.count == 1 && page["nextIndex"] as? Int == 1, "durable receipt query after reload")
+        }
+        for failure in ["digest", "short", "long", "space", "pause", "forget", "read"] {
+            let r = try Rig()
+            let offer = try r.offer(valid); let grant = try r.approve(offer)
+            rejects("write failure \(failure)") {
+                let data = failure == "digest" ? Data("modified".utf8) : failure == "short" ? Data("x".utf8) : failure == "long" ? Data(repeating: 1, count: 20) : Data("original".utf8)
+                _ = try r.upload(offer, grant: grant, data: data) {
+                    switch failure {
+                    case "space": r.space = 0
+                    case "pause": r.handshake.stop()
+                    case "forget": r.store.forget([r.sender.deviceId])
+                    case "read": throw TransferFailure(400, "test-interruption")
+                    default: break
+                    }
+                }
+            }
+            let names = try FileManager.default.contentsOfDirectory(atPath: r.root.path)
+            check(!names.contains("photo.jpg") && !names.contains(where: { $0.hasPrefix(".quickdrop-") }), "no partial publication or staging")
+            if ["digest", "short", "long", "space", "read"].contains(failure) {
+                r.space = 1_000_000_000
+                check(try r.upload(offer, grant: grant, data: Data("original".utf8)).0 == 201, "failed file remains retryable")
+            }
+        }
+        do {
+            let r = try Rig()
+            let batch = try manifest(["same.txt", "same.txt"])
+            let offer = try r.offer(batch); let grant = try r.approve(offer)
+            let a = try r.upload(offer, grant: grant, data: Data("original".utf8))
+            let b = try r.upload(offer, grant: grant, index: 1, data: Data("original".utf8))
+            check(a.2!.lastPathComponent == "same.txt" && b.2!.lastPathComponent == "same (2).txt", "duplicate basenames allocate safely")
+            check(try Data(contentsOf: a.2!) == Data(contentsOf: b.2!), "previous save preserved")
+        }
+        do {
+            let r = try Rig(); let pending = try r.offer(valid)
+            r.handshake.stop(); r.engine.revoke()
+            check(await pending.consent.decision.value() == "declined", "pause resolves pending offer")
+            rejects("pause prevents grant") { _ = try r.engine.finish(pending, decision: "accepted") }
+        }
+        do {
+            let r = try Rig()
+            let pending = try r.offer(valid)
+            pending.consent.decision.resolve("accepted")
+            let cancel = try r.signed("cancel", ["sessionId": r.sessionId, "transferId": pending.transferId])
+            let acknowledgement = try r.engine.control(cancel, operation: "cancel")
+            check(try TrustWire.open(acknowledgement, operation: "cancel", key: r.receiver.publicKey) ==
+                TrustWire.canonical(["sessionId": r.sessionId, "transferId": pending.transferId]), "cancel acknowledged before queued approval")
+            rejects("cancel prevents queued accepted decision from granting") { _ = try r.engine.finish(pending, decision: "accepted") }
+            let fresh = try r.offer(valid, transfer: pending.transferId)
+            check(fresh.consent.id != pending.consent.id && !fresh.consent.decision.resolved, "same-transfer retry requires fresh consent")
+            rejects("stale finish cannot consume a new pending approval") { _ = try r.engine.finish(pending, decision: "accepted") }
+            let grant = try r.approve(fresh)
+            let saved = try r.upload(fresh, grant: grant, data: Data("original".utf8))
+            check(saved.0 == 201 && saved.2 != nil, "fresh consent can save after pending cancellation")
+        }
+        do {
+            let r = try Rig()
+            let offer = try r.offer(valid)
+            let grant = try r.approve(offer)
+            rejects("receiver stop prevents publication") {
+                _ = try r.upload(offer, grant: grant, data: Data("original".utf8)) {
+                    r.engine.stopReceiving(grant)
+                }
+            }
+            let next = try r.offer(valid)
+            let nextGrant = try r.approve(next)
+            let saved = try r.upload(next, grant: nextGrant, data: Data("original".utf8)) {
+                r.engine.stopReceiving(grant)
+            }
+            check(saved.0 == 201 && saved.2 != nil, "stale receiver stop cannot cancel a new grant")
+        }
+        do {
+            let r = try Rig(); let pending = try r.offer(valid)
+            _ = try r.engine.control(r.signed("cancel", ["sessionId": r.sessionId, "transferId": pending.transferId]), operation: "cancel")
+            check(await pending.consent.decision.value() == "declined", "cancel resolves unanswered pending consent")
+            rejects("cancelled unanswered offer cannot grant") { _ = try r.engine.finish(pending, decision: "accepted") }
+            let fresh = try r.offer(valid)
+            _ = try r.approve(fresh)
+        }
+        do {
+            let r = try Rig()
+            var cancelDuringSpaceCheck = false
+            var cancellation = Data()
+            r.engine = try ManifestReceiver(identity: r.receiver, trust: r.handshake, directory: r.root,
+                recovery: r.recovery, capacity: {
+                    if cancelDuringSpaceCheck {
+                        let done = DispatchSemaphore(value: 0)
+                        DispatchQueue.global().async(execute: DispatchWorkItem {
+                            // finish holds the receiver lock; cancellation must still revoke the offer.
+                            _ = try! r.engine.control(cancellation, operation: "cancel")
+                            done.signal()
+                        })
+                        precondition(done.wait(timeout: .now() + 2) == .success, "cancel blocked on approval processing")
+                    }
+                    return r.space
+                }, clock: { r.now })
+            let pending = try r.offer(valid)
+            pending.consent.decision.resolve("accepted")
+            cancellation = try r.signed("cancel", ["sessionId": r.sessionId, "transferId": pending.transferId])
+            cancelDuringSpaceCheck = true
+            rejects("concurrent cancellation during finish prevents grant commit") { _ = try r.engine.finish(pending, decision: "accepted") }
+            cancelDuringSpaceCheck = false
+            let fresh = try r.offer(valid, transfer: pending.transferId)
+            let grant = try r.approve(fresh)
+            check(try r.upload(fresh, grant: grant, data: Data("original".utf8)).0 == 201, "fresh consent succeeds after concurrent cancellation")
+        }
+        do {
+            let r = try Rig(); let offer = try r.offer(valid); let grant = try r.approve(offer)
+            let cancellation = try r.signed("cancel", ["sessionId": r.sessionId, "transferId": offer.transferId])
+            rejects("contended cancellation interrupts staging") {
+                _ = try r.upload(offer, grant: grant, data: Data("original".utf8)) {
+                    let done = DispatchSemaphore(value: 0)
+                    DispatchQueue.global().async(execute: DispatchWorkItem {
+                        _ = try! r.engine.control(cancellation, operation: "cancel")
+                        done.signal()
+                    })
+                    precondition(done.wait(timeout: .now() + 2) == .success, "cancel blocked on staging")
+                }
+            }
+            let fresh = try r.offer(valid, transfer: offer.transferId)
+            rejects("fresh pending consent never revives cancelled grant") { _ = try r.upload(offer, grant: grant, data: Data("original".utf8)) }
+            let newGrant = try r.approve(fresh)
+            check(try r.upload(fresh, grant: newGrant, data: Data("original".utf8)).0 == 201, "new grant works after contended staging cancellation")
+        }
+        do {
+            let r = try Rig(); let offer = try r.offer(valid); let grant = try r.approve(offer)
+            rejects("cancel during staging") {
+                _ = try r.upload(offer, grant: grant, data: Data("original".utf8)) {
+                    let cancel = try r.signed("cancel", ["sessionId": r.sessionId, "transferId": offer.transferId])
+                    _ = try r.engine.control(cancel, operation: "cancel")
+                }
+            }
+            let fresh = try r.offer(valid, transfer: offer.transferId)
+            let newGrant = try r.approve(fresh)
+            _ = try r.upload(fresh, grant: newGrant, data: Data("original".utf8))
+            let subsequent = try r.offer(valid)
+            check(try r.engine.finish(subsequent, decision: "declined").0 == 403, "completed grant does not block next offer")
+        }
+        do {
+            let r = try Rig(); let offer = try r.offer(valid); let grant = try r.approve(offer)
+            _ = try r.upload(offer, grant: grant, data: Data("original".utf8)) {
+                rejects("concurrent duplicate write") { _ = try r.upload(offer, grant: grant, data: Data("original".utf8)) }
+            }
+            r.engine = try r.newEngine()
+            rejects("restart invalidates grants") { _ = try r.upload(offer, grant: grant, data: Data("original".utf8)) }
+        }
+        do {
+            let r = try Rig(); let empty = try manifest(["empty"], data: Data())
+            let offer = try r.offer(empty); let grant = try r.approve(offer)
+            let saved = try r.upload(offer, grant: grant, data: Data())
+            check(try Data(contentsOf: saved.2!).isEmpty, "zero byte manifest file")
+        }
+        do {
+            let r = try Rig(); let batch = try manifest((0..<201).map { "file\($0)" })
+            let offer = try r.offer(batch); let grant = try r.approve(offer)
+            _ = try r.upload(offer, grant: grant, index: 100, data: Data("original".utf8))
+            for (start, end, count) in [(0, 100, 0), (100, 200, 1), (200, 201, 0), (201, 201, 0)] {
+                let query = try r.signed("receipts", ["manifestHash": batch.hash, "sessionId": r.sessionId, "startIndex": start, "transferId": offer.transferId])
+                let fields = try TrustWire.parse(TrustWire.open(r.engine.control(query, operation: "receipts"), operation: "receipts", key: r.receiver.publicKey),
+                    keys: ["manifestHash", "nextIndex", "receipts", "sessionId", "startIndex", "transferId"])
+                check(fields["nextIndex"] as? Int == end && (fields["receipts"] as? [Any])?.count == count, "bounded sparse receipt page")
+            }
+            rejects("invalid page index") {
+                _ = try r.engine.control(r.signed("receipts", ["manifestHash": batch.hash, "sessionId": r.sessionId, "startIndex": 202, "transferId": offer.transferId]), operation: "receipts")
+            }
+        }
+        do {
+            let r = try Rig(); let offer = try r.offer(valid); _ = try r.approve(offer)
+            var records = try JSONDecoder().decode([String: ManifestReceiver.Record].self, from: Data(contentsOf: r.recovery))
+            let key = records.keys.first!
+            records[key]!.journal[valid.files[0].fileId] = r.root.appendingPathComponent("photo.jpg").path
+            try JSONEncoder().encode(records).write(to: r.recovery)
+            let staging = r.root.appendingPathComponent(".quickdrop-\(UUID())")
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+            r.engine = try r.newEngine()
+            check(FileManager.default.fileExists(atPath: staging.path), "startup leaves Downloads alone")
+            _ = try r.approve(r.offer(valid))
+            check(!FileManager.default.fileExists(atPath: staging.path), "first approval cleans interrupted staging")
+            rejects("uncertain journal cannot republish") { _ = try r.offer(valid, transfer: offer.transferId) }
+            let old = records[key]!
+            records[key] = ManifestReceiver.Record(senderId: old.senderId, receiverId: old.receiverId, receiverKey: old.receiverKey, senderKey: old.senderKey, transferId: old.transferId,
+                manifestHash: old.manifestHash, files: old.files, created: Date(timeIntervalSinceNow: -604801))
+            try JSONEncoder().encode(records).write(to: r.recovery)
+            r.engine = try r.newEngine()
+            rejects("expired transfer cannot become fresh") { _ = try r.offer(valid, transfer: offer.transferId) }
+            let tombstones = try JSONDecoder().decode([String: ManifestReceiver.Record].self, from: Data(contentsOf: r.recovery))
+            check(tombstones[key]!.expired, "durable expired transfer tombstone")
+        }
+        do {
+            let r = try Rig()
+            let fields: [String: Any] = ["files": valid.files.map(\.object), "manifestHash": valid.hash,
+                                         "sessionId": r.sessionId, "transferId": try TrustWire.random()]
+            let payload = try TrustWire.canonical(fields)
+            let noncanonical = Data(" ".utf8) + payload
+            rejects("signed noncanonical payload rejected") {
+                _ = try r.engine.begin(TrustWire.envelope("offers", payload: noncanonical, signer: r.sender))
+            }
+            let impostor = MacSigningIdentity(testKey: P256.Signing.PrivateKey())
+            rejects("wrong signing identity rejected") {
+                _ = try r.engine.begin(TrustWire.envelope("offers", payload: payload, signer: impostor))
+            }
+        }
+        let uiRig = try Rig()
+        let panel = await MainActor.run { ReceivePanel(trustStore: uiRig.store) }
+        let uiOffer = try uiRig.offer(valid)
+        let second = IncomingConsent(id: try TrustWire.random(), sender: "Other", deviceId: try TrustWire.random(),
+            manifest: valid, remainingBytes: valid.total, savedCount: 0, storageUnknown: false, decision: ConsentDecision())
+        await MainActor.run {
+            var notifications: [String] = []
+            panel.notifyRequest = { id, _ in notifications.append(id) }
+            panel.present(uiOffer.consent); panel.present(second); panel.present(second)
+            check(panel.incoming.count == 2 && notifications.count == 2, "closed panel retains requests and notifies once")
+            panel.focusRequest(second.id)
+            check(panel.incoming.first?.id == second.id, "notification entry targets its pending request")
+            panel.focusRequest("stale-notification")
+            check(!second.decision.resolved, "notification never decides an offer")
+            second.decision.resolve("expired")
+        }
+        // Removal is deliberately scheduled onto the main actor by the production callback.
+        try await Task.sleep(for: .milliseconds(20))
+        await MainActor.run {
+            check(panel.incoming.count == 1, "expired request removed from panel")
+            panel.present(second)
+            check(panel.incoming.count == 1, "late notification cannot revive expired request")
+            uiOffer.consent.decision.resolve("declined")
+        }
+        print("Mac consent regression: \(checks) checks passed")
+    }
+}

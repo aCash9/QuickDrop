@@ -1,0 +1,231 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		F10000000000000000000001 = {isa = PBXBuildFile; fileRef = F10000000000000000000000; };
+		A0000000000000000000000E /* QuickDrop/QuickDropApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000006 /* QuickDrop/QuickDropApp.swift */; };
+		B00000000000000000000001 /* QuickDrop/ReceivedFileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000000 /* QuickDrop/ReceivedFileStore.swift */; };
+		B00000000000000000000003 /* QuickDrop/UploadListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000002 /* QuickDrop/UploadListener.swift */; };
+		B00000000000000000000005 /* QuickDrop/PhoneUpload.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000004 /* QuickDrop/PhoneUpload.swift */; };
+		B00000000000000000000007 /* QuickDrop/NearbyPhones.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000006 /* QuickDrop/NearbyPhones.swift */; };
+		C00000000000000000000003 /* QuickDrop/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000001 /* QuickDrop/Assets.xcassets */; };
+		D00000000000000000000001 /* QuickDrop/ReceivePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000000 /* QuickDrop/ReceivePanel.swift */; };
+		D00000000000000000000011 /* QuickDrop/OutgoingTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000010 /* QuickDrop/OutgoingTransfer.swift */; };
+		D00000000000000000000021 /* QuickDrop/Approval.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000020 /* QuickDrop/Approval.swift */; };
+		E00000000000000000000001 /* QuickDrop/MacTrust.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00000000000000000000000 /* QuickDrop/MacTrust.swift */; };
+		E00000000000000000000003 /* QuickDrop/TrustWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00000000000000000000002 /* QuickDrop/TrustWire.swift */; };
+		E00000000000000000000005 /* QuickDrop/MacTrustHandshake.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00000000000000000000004 /* QuickDrop/MacTrustHandshake.swift */; };
+		F00000000000000000000001 /* QuickDrop/ManifestTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000000 /* QuickDrop/ManifestTransfer.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		F10000000000000000000000 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/OutgoingRecovery.swift; sourceTree = "<group>"; };
+		A00000000000000000000006 /* QuickDrop/QuickDropApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/QuickDropApp.swift; sourceTree = "<group>"; };
+		A00000000000000000000007 /* QuickDrop.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = QuickDrop.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B00000000000000000000000 /* QuickDrop/ReceivedFileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/ReceivedFileStore.swift; sourceTree = "<group>"; };
+		B00000000000000000000002 /* QuickDrop/UploadListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/UploadListener.swift; sourceTree = "<group>"; };
+		B00000000000000000000004 /* QuickDrop/PhoneUpload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/PhoneUpload.swift; sourceTree = "<group>"; };
+		B00000000000000000000006 /* QuickDrop/NearbyPhones.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/NearbyPhones.swift; sourceTree = "<group>"; };
+		C00000000000000000000001 /* QuickDrop/Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = QuickDrop/Assets.xcassets; sourceTree = "<group>"; };
+		D00000000000000000000000 /* QuickDrop/ReceivePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/ReceivePanel.swift; sourceTree = "<group>"; };
+		D00000000000000000000010 /* QuickDrop/OutgoingTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/OutgoingTransfer.swift; sourceTree = "<group>"; };
+		D00000000000000000000020 /* QuickDrop/Approval.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/Approval.swift; sourceTree = "<group>"; };
+		E00000000000000000000000 /* QuickDrop/MacTrust.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/MacTrust.swift; sourceTree = "<group>"; };
+		E00000000000000000000002 /* QuickDrop/TrustWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/TrustWire.swift; sourceTree = "<group>"; };
+		E00000000000000000000004 /* QuickDrop/MacTrustHandshake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/MacTrustHandshake.swift; sourceTree = "<group>"; };
+		F00000000000000000000000 /* QuickDrop/ManifestTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickDrop/ManifestTransfer.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		A00000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				F10000000000000000000000 /* QuickDrop/OutgoingRecovery.swift */,
+				F00000000000000000000000 /* QuickDrop/ManifestTransfer.swift */,
+				A00000000000000000000006 /* QuickDrop/QuickDropApp.swift */,
+				D00000000000000000000020 /* QuickDrop/Approval.swift */,
+				E00000000000000000000000 /* QuickDrop/MacTrust.swift */,
+				E00000000000000000000002 /* QuickDrop/TrustWire.swift */,
+				E00000000000000000000004 /* QuickDrop/MacTrustHandshake.swift */,
+				D00000000000000000000010 /* QuickDrop/OutgoingTransfer.swift */,
+				D00000000000000000000000 /* QuickDrop/ReceivePanel.swift */,
+				B00000000000000000000000 /* QuickDrop/ReceivedFileStore.swift */,
+				B00000000000000000000002 /* QuickDrop/UploadListener.swift */,
+				B00000000000000000000004 /* QuickDrop/PhoneUpload.swift */,
+				B00000000000000000000006 /* QuickDrop/NearbyPhones.swift */,
+				C00000000000000000000001 /* QuickDrop/Assets.xcassets */,
+				A00000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A00000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000007 /* QuickDrop.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A00000000000000000000004 /* QuickDrop */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000009 /* Build configuration list for PBXNativeTarget "QuickDrop" */;
+			buildPhases = (
+				A00000000000000000000005 /* Sources */,
+				C00000000000000000000002 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = QuickDrop;
+			productName = QuickDrop;
+			productReference = A00000000000000000000007 /* QuickDrop.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A00000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+			};
+			buildConfigurationList = A00000000000000000000008 /* Build configuration list for PBXProject "QuickDrop" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A00000000000000000000002;
+			productRefGroup = A00000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A00000000000000000000004 /* QuickDrop */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C00000000000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C00000000000000000000003 /* QuickDrop/Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A00000000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F00000000000000000000001 /* QuickDrop/ManifestTransfer.swift in Sources */,
+				F10000000000000000000001 /* QuickDrop/OutgoingRecovery.swift in Sources */,
+				A0000000000000000000000E /* QuickDrop/QuickDropApp.swift in Sources */,
+				D00000000000000000000021 /* QuickDrop/Approval.swift in Sources */,
+				E00000000000000000000001 /* QuickDrop/MacTrust.swift in Sources */,
+				E00000000000000000000003 /* QuickDrop/TrustWire.swift in Sources */,
+				E00000000000000000000005 /* QuickDrop/MacTrustHandshake.swift in Sources */,
+				D00000000000000000000011 /* QuickDrop/OutgoingTransfer.swift in Sources */,
+				D00000000000000000000001 /* QuickDrop/ReceivePanel.swift in Sources */,
+				B00000000000000000000001 /* QuickDrop/ReceivedFileStore.swift in Sources */,
+				B00000000000000000000003 /* QuickDrop/UploadListener.swift in Sources */,
+				B00000000000000000000005 /* QuickDrop/PhoneUpload.swift in Sources */,
+				B00000000000000000000007 /* QuickDrop/NearbyPhones.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A0000000000000000000000A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		A0000000000000000000000B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		A0000000000000000000000C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = QuickDrop/QuickDrop.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				"DEVELOPMENT_TEAM[sdk=macosx*]" = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0.0;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "QuickDrop finds nearby devices and transfers files over your local network.";
+				PRODUCT_BUNDLE_IDENTIFIER = com.akash.quickdrop;
+				PRODUCT_NAME = QuickDrop;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A0000000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = QuickDrop/QuickDrop.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				"DEVELOPMENT_TEAM[sdk=macosx*]" = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0.0;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "QuickDrop finds nearby devices and transfers files over your local network.";
+				PRODUCT_BUNDLE_IDENTIFIER = com.akash.quickdrop;
+				PRODUCT_NAME = QuickDrop;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A00000000000000000000008 /* Build configuration list for PBXProject "QuickDrop" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A0000000000000000000000A /* Debug */,
+				A0000000000000000000000B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A00000000000000000000009 /* Build configuration list for PBXNativeTarget "QuickDrop" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A0000000000000000000000C /* Debug */,
+				A0000000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A00000000000000000000001 /* Project object */;
+}

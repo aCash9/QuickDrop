@@ -1,0 +1,472 @@
+[
+  {
+    "name": "first-contact-confirmed",
+    "direction": "android-to-mac",
+    "kind": "trust",
+    "state": {
+      "proof": 1,
+      "knownKey": 0,
+      "confirmed": 1,
+      "legacy": 0,
+      "revoked": 0
+    },
+    "expected": "verified"
+  },
+  {
+    "name": "first-contact-confirmed",
+    "direction": "mac-to-android",
+    "kind": "trust",
+    "state": {
+      "proof": 1,
+      "knownKey": 0,
+      "confirmed": 1,
+      "legacy": 0,
+      "revoked": 0
+    },
+    "expected": "verified"
+  },
+  {
+    "name": "rename",
+    "direction": "android-to-mac",
+    "kind": "trust",
+    "state": {
+      "proof": 1,
+      "knownKey": 1,
+      "confirmed": 0,
+      "legacy": 0,
+      "revoked": 0
+    },
+    "expected": "verified"
+  },
+  {
+    "name": "rename",
+    "direction": "mac-to-android",
+    "kind": "trust",
+    "state": {
+      "proof": 1,
+      "knownKey": 1,
+      "confirmed": 0,
+      "legacy": 0,
+      "revoked": 0
+    },
+    "expected": "verified"
+  },
+  {
+    "name": "duplicate-name-new-key",
+    "direction": "android-to-mac",
+    "kind": "trust",
+    "state": {
+      "proof": 1,
+      "knownKey": 0,
+      "confirmed": 0,
+      "legacy": 0,
+      "revoked": 0
+    },
+    "expected": "compare"
+  },
+  {
+    "name": "duplicate-name-new-key",
+    "direction": "mac-to-android",
+    "kind": "trust",
+    "state": {
+      "proof": 1,
+      "knownKey": 0,
+      "confirmed": 0,
+      "legacy": 0,
+      "revoked": 0
+    },
+    "expected": "compare"
+  },
+  {
+    "name": "key-replacement",
+    "direction": "android-to-mac",
+    "kind": "trust",
+    "state": {
+      "proof": 1,
+      "knownKey": 0,
+      "confirmed": 0,
+      "legacy": 0,
+      "revoked": 0
+    },
+    "expected": "compare"
+  },
+  {
+    "name": "key-replacement",
+    "direction": "mac-to-android",
+    "kind": "trust",
+    "state": {
+      "proof": 1,
+      "knownKey": 0,
+      "confirmed": 0,
+      "legacy": 0,
+      "revoked": 0
+    },
+    "expected": "compare"
+  },
+  {
+    "name": "legacy-is-not-trust",
+    "direction": "android-to-mac",
+    "kind": "trust",
+    "state": {
+      "proof": 1,
+      "knownKey": 0,
+      "confirmed": 0,
+      "legacy": 1,
+      "revoked": 0
+    },
+    "expected": "compare"
+  },
+  {
+    "name": "legacy-is-not-trust",
+    "direction": "mac-to-android",
+    "kind": "trust",
+    "state": {
+      "proof": 1,
+      "knownKey": 0,
+      "confirmed": 0,
+      "legacy": 1,
+      "revoked": 0
+    },
+    "expected": "compare"
+  },
+  {
+    "name": "forget-requires-comparison",
+    "direction": "android-to-mac",
+    "kind": "trust",
+    "state": {
+      "proof": 1,
+      "knownKey": 1,
+      "confirmed": 0,
+      "legacy": 0,
+      "revoked": 1
+    },
+    "expected": "compare"
+  },
+  {
+    "name": "forget-requires-comparison",
+    "direction": "mac-to-android",
+    "kind": "trust",
+    "state": {
+      "proof": 1,
+      "knownKey": 1,
+      "confirmed": 0,
+      "legacy": 0,
+      "revoked": 1
+    },
+    "expected": "compare"
+  },
+  {
+    "name": "invalid-proof",
+    "direction": "android-to-mac",
+    "kind": "trust",
+    "state": {
+      "proof": 0,
+      "knownKey": 1,
+      "confirmed": 1,
+      "legacy": 0,
+      "revoked": 0
+    },
+    "expected": "reject"
+  },
+  {
+    "name": "invalid-proof",
+    "direction": "mac-to-android",
+    "kind": "trust",
+    "state": {
+      "proof": 0,
+      "knownKey": 1,
+      "confirmed": 1,
+      "legacy": 0,
+      "revoked": 0
+    },
+    "expected": "reject"
+  },
+  {
+    "name": "approved",
+    "direction": "android-to-mac",
+    "kind": "grant",
+    "state": {
+      "session": 1,
+      "approved": 1,
+      "deadline": 100,
+      "now": 99,
+      "paused": 0,
+      "revoked": 0
+    },
+    "expected": "allow"
+  },
+  {
+    "name": "approved",
+    "direction": "mac-to-android",
+    "kind": "grant",
+    "state": {
+      "session": 1,
+      "approved": 1,
+      "deadline": 100,
+      "now": 99,
+      "paused": 0,
+      "revoked": 0
+    },
+    "expected": "allow"
+  },
+  {
+    "name": "declined",
+    "direction": "android-to-mac",
+    "kind": "grant",
+    "state": {
+      "session": 1,
+      "approved": 0,
+      "deadline": 100,
+      "now": 99,
+      "paused": 0,
+      "revoked": 0
+    },
+    "expected": "reject"
+  },
+  {
+    "name": "declined",
+    "direction": "mac-to-android",
+    "kind": "grant",
+    "state": {
+      "session": 1,
+      "approved": 0,
+      "deadline": 100,
+      "now": 99,
+      "paused": 0,
+      "revoked": 0
+    },
+    "expected": "reject"
+  },
+  {
+    "name": "at-expiry",
+    "direction": "android-to-mac",
+    "kind": "grant",
+    "state": {
+      "session": 1,
+      "approved": 1,
+      "deadline": 100,
+      "now": 100,
+      "paused": 0,
+      "revoked": 0
+    },
+    "expected": "reject"
+  },
+  {
+    "name": "at-expiry",
+    "direction": "mac-to-android",
+    "kind": "grant",
+    "state": {
+      "session": 1,
+      "approved": 1,
+      "deadline": 100,
+      "now": 100,
+      "paused": 0,
+      "revoked": 0
+    },
+    "expected": "reject"
+  },
+  {
+    "name": "pause",
+    "direction": "android-to-mac",
+    "kind": "grant",
+    "state": {
+      "session": 1,
+      "approved": 1,
+      "deadline": 100,
+      "now": 99,
+      "paused": 1,
+      "revoked": 0
+    },
+    "expected": "reject"
+  },
+  {
+    "name": "pause",
+    "direction": "mac-to-android",
+    "kind": "grant",
+    "state": {
+      "session": 1,
+      "approved": 1,
+      "deadline": 100,
+      "now": 99,
+      "paused": 1,
+      "revoked": 0
+    },
+    "expected": "reject"
+  },
+  {
+    "name": "forget",
+    "direction": "android-to-mac",
+    "kind": "grant",
+    "state": {
+      "session": 1,
+      "approved": 1,
+      "deadline": 100,
+      "now": 99,
+      "paused": 0,
+      "revoked": 1
+    },
+    "expected": "reject"
+  },
+  {
+    "name": "forget",
+    "direction": "mac-to-android",
+    "kind": "grant",
+    "state": {
+      "session": 1,
+      "approved": 1,
+      "deadline": 100,
+      "now": 99,
+      "paused": 0,
+      "revoked": 1
+    },
+    "expected": "reject"
+  },
+  {
+    "name": "restart",
+    "direction": "android-to-mac",
+    "kind": "grant",
+    "state": {
+      "session": 0,
+      "approved": 1,
+      "deadline": 100,
+      "now": 99,
+      "paused": 0,
+      "revoked": 0
+    },
+    "expected": "reject"
+  },
+  {
+    "name": "restart",
+    "direction": "mac-to-android",
+    "kind": "grant",
+    "state": {
+      "session": 0,
+      "approved": 1,
+      "deadline": 100,
+      "now": 99,
+      "paused": 0,
+      "revoked": 0
+    },
+    "expected": "reject"
+  },
+  {
+    "name": "unfinished-retry",
+    "direction": "android-to-mac",
+    "kind": "retry",
+    "state": {
+      "retained": 1,
+      "bindingMatches": 1,
+      "receipt": 0,
+      "journalUncertain": 0
+    },
+    "expected": "fresh-consent"
+  },
+  {
+    "name": "unfinished-retry",
+    "direction": "mac-to-android",
+    "kind": "retry",
+    "state": {
+      "retained": 1,
+      "bindingMatches": 1,
+      "receipt": 0,
+      "journalUncertain": 0
+    },
+    "expected": "fresh-consent"
+  },
+  {
+    "name": "lost-final-receipt",
+    "direction": "android-to-mac",
+    "kind": "retry",
+    "state": {
+      "retained": 1,
+      "bindingMatches": 1,
+      "receipt": 1,
+      "journalUncertain": 0
+    },
+    "expected": "return-receipt"
+  },
+  {
+    "name": "lost-final-receipt",
+    "direction": "mac-to-android",
+    "kind": "retry",
+    "state": {
+      "retained": 1,
+      "bindingMatches": 1,
+      "receipt": 1,
+      "journalUncertain": 0
+    },
+    "expected": "return-receipt"
+  },
+  {
+    "name": "changed-source",
+    "direction": "android-to-mac",
+    "kind": "retry",
+    "state": {
+      "retained": 1,
+      "bindingMatches": 0,
+      "receipt": 0,
+      "journalUncertain": 0
+    },
+    "expected": "conflict"
+  },
+  {
+    "name": "changed-source",
+    "direction": "mac-to-android",
+    "kind": "retry",
+    "state": {
+      "retained": 1,
+      "bindingMatches": 0,
+      "receipt": 0,
+      "journalUncertain": 0
+    },
+    "expected": "conflict"
+  },
+  {
+    "name": "expired-retention",
+    "direction": "android-to-mac",
+    "kind": "retry",
+    "state": {
+      "retained": 0,
+      "bindingMatches": 1,
+      "receipt": 0,
+      "journalUncertain": 0
+    },
+    "expected": "gone"
+  },
+  {
+    "name": "expired-retention",
+    "direction": "mac-to-android",
+    "kind": "retry",
+    "state": {
+      "retained": 0,
+      "bindingMatches": 1,
+      "receipt": 0,
+      "journalUncertain": 0
+    },
+    "expected": "gone"
+  },
+  {
+    "name": "interrupted-publication",
+    "direction": "android-to-mac",
+    "kind": "retry",
+    "state": {
+      "retained": 1,
+      "bindingMatches": 1,
+      "receipt": 0,
+      "journalUncertain": 1
+    },
+    "expected": "recovery-required"
+  },
+  {
+    "name": "interrupted-publication",
+    "direction": "mac-to-android",
+    "kind": "retry",
+    "state": {
+      "retained": 1,
+      "bindingMatches": 1,
+      "receipt": 0,
+      "journalUncertain": 1
+    },
+    "expected": "recovery-required"
+  }
+]
