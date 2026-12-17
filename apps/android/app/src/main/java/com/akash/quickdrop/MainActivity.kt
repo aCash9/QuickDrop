@@ -218,6 +218,12 @@ class MainActivity : ComponentActivity() {
                 val serviceComparison by SendService.comparison.collectAsState()
                 var choosing by remember { mutableStateOf(false) }
                 var stopping by remember { mutableStateOf<String?>(null) }
+                val clipboard = remember { ClipboardSync(this@MainActivity) }
+                var clipboardPeer by remember { mutableStateOf(clipboard.peer) }
+                fun selectClipboard(id: String?) {
+                    clipboard.select(id)
+                    clipboardPeer = id
+                }
                 var options by remember { mutableStateOf(false) }
                 var verifiedDevices by remember { mutableStateOf(verifiedStore.all()) }
                 var legacyDestination by remember { mutableStateOf<NearbyMacs.Mac?>(null) }
@@ -441,6 +447,17 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                val clipboardMac = reachable.firstOrNull { mac ->
+                    clipboardPeer != null && verifiedStore.knownAt(mac.fingerprint)?.deviceId == clipboardPeer
+                }
+                LaunchedEffect(clipboardMac, clipboardPeer, browsing, verifiedDevices) {
+                    val id = clipboardPeer ?: return@LaunchedEffect
+                    if (verifiedDevices.none { it.deviceId == id }) {
+                        selectClipboard(null)
+                    } else if (browsing && clipboardMac != null) {
+                        clipboard.run(clipboardMac, id, verifiedStore) { hasWindowFocus() }
+                    }
+                }
                 fun refreshNearby() {
                     searchElapsed = false
                     discoveryFailed = false
@@ -526,7 +543,7 @@ class MainActivity : ComponentActivity() {
                 val home = receiveIssue == null && pendingConfirmation == null && !sending && receiving.isEmpty() && !showingPrompt && receipt == null && savedCount == 0 &&
                     pairing == null && pairError == null && notice == null && !choosing && selectedPin == null &&
                     legacyDestination == null && discoveryEnabled && !linkError && !scanError && !alertOff
-                val showOptions = home && destinations.isNotEmpty()
+                val showOptions = home && (destinations.isNotEmpty() || verifiedDevices.isNotEmpty())
                 val scroll = rememberScrollState()
                 LaunchedEffect(showingPrompt, sending, selectedPin, notice, receipt, choosing, stopping, pairing) {
                     scroll.scrollTo(0)
@@ -772,6 +789,8 @@ class MainActivity : ComponentActivity() {
                     available = available,
                     canToggle = pairing == null && !sending && Build.VERSION.SDK_INT >= 29,
                     peers = verifiedDevices,
+                    clipboardPeer = clipboardPeer,
+                    onClipboard = ::selectClipboard,
                     legacy = if (!sending && files.isNotEmpty()) destinations.filter {
                         verifiedStore.knownAt(it.fingerprint) == null
                     } else emptyList(),

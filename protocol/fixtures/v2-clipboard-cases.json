@@ -1,0 +1,17 @@
+{
+  "empty": {
+    "cursor": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "data": "",
+    "kind": "none"
+  },
+  "text": {
+    "cursor": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "data": "UXVpY2tEcm9wIPCfjIoK",
+    "kind": "text"
+  },
+  "image": {
+    "cursor": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ_pLvAAAAAElFTkSuQmCC",
+    "kind": "image"
+  }
+}

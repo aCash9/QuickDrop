@@ -175,8 +175,8 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				"DEVELOPMENT_TEAM[sdk=macosx*]" = "";
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0.0;
-				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 1.1.0;
+				CURRENT_PROJECT_VERSION = 2;
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "QuickDrop finds nearby devices and transfers files over your local network.";
 				PRODUCT_BUNDLE_IDENTIFIER = com.akash.quickdrop;
@@ -194,8 +194,8 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				"DEVELOPMENT_TEAM[sdk=macosx*]" = "";
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0.0;
-				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 1.1.0;
+				CURRENT_PROJECT_VERSION = 2;
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "QuickDrop finds nearby devices and transfers files over your local network.";
 				PRODUCT_BUNDLE_IDENTIFIER = com.akash.quickdrop;

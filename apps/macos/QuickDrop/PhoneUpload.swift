@@ -1,4 +1,5 @@
 import CryptoKit
+import ImageIO
 import Foundation
 import Security
 
@@ -29,9 +30,10 @@ final class PhoneUpload: NSObject, URLSessionTaskDelegate {
     func close() { session.invalidateAndCancel() }
 
     @MainActor
-    func pair(identity: MacSigningIdentity, store: MacTrustStore, peerName: String,
+    func pair(identity: MacSigningIdentity, store: MacTrustStore, peerName: String, knownOnly: Bool = false,
               confirm: (String, String) async -> Bool) async throws -> String {
         var expectedKey = store.key(forTLSPin: pin)
+        guard !knownOnly || expectedKey != nil else { throw TrustWire.Failure.revoked }
         var replacedIdentity = false
         let trustRevision = store.revision
         for attempt in 0..<2 {
@@ -42,7 +44,7 @@ final class PhoneUpload: NSObject, URLSessionTaskDelegate {
                 "senderKey": TrustWire.encode(identity.publicKey),
                 "senderName": TrustWire.encode(Data(senderName.utf8)),
                 "senderNonce": nonce, "senderVerification": verification])
-            let (challengeBody, challengeResponse) = try await trustRequest("hello", body: hello)
+            let (challengeBody, challengeResponse) = try await trustRequest(knownOnly ? "clipboard-hello" : "hello", body: hello)
             guard challengeResponse.statusCode == 200 else { throw UploadError.rejected(challengeResponse.statusCode) }
             let challenge = try TrustWire.validateChallenge(challengeBody,
                 senderKey: identity.publicKey, senderName: senderName, senderNonce: nonce,
@@ -50,11 +52,13 @@ final class PhoneUpload: NSObject, URLSessionTaskDelegate {
             let receiverKey = challenge.receiverKey
             let receiverName = challenge.receiverName
             if let expected = expectedKey, expected != receiverKey {
+                if knownOnly { throw TrustError.identityChanged }
                 if attempt == 0 { expectedKey = nil; replacedIdentity = true; continue }
                 throw TrustError.identityChanged
             }
             let needsComparison = TrustWire.comparisonRequired(challenge.fields)
             if needsComparison {
+                if knownOnly { throw TrustWire.Failure.revoked }
                 let title = replacedIdentity ? "\(receiverName) (identity changed)" : receiverName
                 guard await confirm(title, TrustWire.comparisonCode(challenge.transcript)) else { throw TrustWire.Failure.revoked }
             } else if !store.contains(receiverKey) {
@@ -66,8 +70,10 @@ final class PhoneUpload: NSObject, URLSessionTaskDelegate {
             guard replyResponse.statusCode == 200 else { throw UploadError.rejected(replyResponse.statusCode) }
             try TrustWire.validateAuthenticated(replyBody, challenge: challenge)
             guard store.revision == trustRevision else { throw TrustWire.Failure.revoked }
-            try store.verify(publicKey: receiverKey, name: receiverName)
-            store.bind(receiverKey, toTLSPin: pin)
+            if !knownOnly {
+                try store.verify(publicKey: receiverKey, name: receiverName)
+                store.bind(receiverKey, toTLSPin: pin)
+            }
             authenticated = challenge
             return receiverName
         }
@@ -81,6 +87,7 @@ final class PhoneUpload: NSObject, URLSessionTaskDelegate {
         }
         var request = URLRequest(url: endpoint.appendingPathComponent("v2").appendingPathComponent(operation))
         if operation == "nearby" { request.timeoutInterval = 2 }
+        if operation == "clipboard" || operation == "clipboard-hello" { request.timeoutInterval = 5 }
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -336,5 +343,72 @@ extension PhoneUpload {
         guard response.statusCode == 200 else { throw UploadError.rejected(response.statusCode) }
         let reply = try TrustWire.open(body, operation: "cancel", key: authenticated.receiverKey)
         guard reply == payload else { throw UploadError.invalidResponse }
+    }
+}
+
+/// Clipboard payloads fit inside the existing signed-message envelope limit.
+struct ClipboardItem {
+    static let limit = 2 * 1024 * 1024
+    let kind: String
+    let bytes: Data
+
+    init(kind: String, bytes: Data) throws {
+        guard !bytes.isEmpty, bytes.count <= Self.limit else { throw TrustWire.Failure.invalidMessage }
+        switch kind {
+        case "text":
+            guard String(data: bytes, encoding: .utf8) != nil else { throw TrustWire.Failure.invalidMessage }
+        case "image":
+            guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                  let type = CGImageSourceGetType(source) as String?, ["public.png", "public.jpeg"].contains(type),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  (1...2048).contains(width), (1...2048).contains(height),
+                  CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else {
+                throw TrustWire.Failure.invalidMessage
+            }
+        default: throw TrustWire.Failure.invalidMessage
+        }
+        self.kind = kind
+        self.bytes = bytes
+    }
+
+    static func decode(kind: String, data: String) throws -> Self? {
+        if kind == "none", data.isEmpty { return nil }
+        return try Self(kind: kind, bytes: TrustWire.decode(data))
+    }
+
+    static func image(_ bytes: Data) -> Self? {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2048
+              ] as CFDictionary) else { return nil }
+        for type in ["public.png", "public.jpeg"] {
+            let data = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(data, type as CFString, 1, nil) else { continue }
+            CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+            if CGImageDestinationFinalize(destination), let item = try? Self(kind: "image", bytes: data as Data) { return item }
+        }
+        return nil
+    }
+}
+
+extension PhoneUpload {
+    func syncClipboard(identity: MacSigningIdentity, cursor: String, sequence: Int,
+                       item: ClipboardItem?) async throws -> (String, ClipboardItem?) {
+        guard let authenticated else { throw UploadError.invalidResponse }
+        let payload = try TrustWire.canonical(["sessionId": authenticated.sessionId, "sequence": String(sequence),
+            "cursor": cursor, "kind": item?.kind ?? "none", "data": TrustWire.encode(item?.bytes ?? Data())])
+        let (data, response) = try await trustRequest("clipboard",
+            body: TrustWire.envelope("clipboard", payload: payload, signer: identity))
+        guard response.statusCode == 200 else { throw UploadError.rejected(response.statusCode) }
+        let fields = try TrustWire.parse(data, keys: ["cursor", "kind", "data"])
+        guard let next = fields["cursor"] as? String, try TrustWire.decode(next).count == 32,
+              let kind = fields["kind"] as? String, let encoded = fields["data"] as? String else {
+            throw UploadError.invalidResponse
+        }
+        return try (next, ClipboardItem.decode(kind: kind, data: encoded))
     }
 }

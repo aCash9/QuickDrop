@@ -6,6 +6,77 @@ import Network
 final class ReceivePanel: ObservableObject {
     @Published private(set) var trustedDevices: [TrustedDevice] = []
     @Published private(set) var trustStatus: String?
+    #if os(macOS)
+    @Published private(set) var clipboardPeers = Set(UserDefaults.standard.stringArray(forKey: "clipboardPeers") ?? [])
+    private var clipboardBaselines: [String: Int] = [:]
+    private var clipboardCount = NSPasteboard.general.changeCount
+    private var clipboardIsLocal = false
+    private var clipboardCursor: String?
+
+    func setClipboard(_ enabled: Bool, for peer: String) {
+        if enabled {
+            clipboardBaselines[peer] = NSPasteboard.general.changeCount
+            clipboardPeers.insert(peer)
+        } else {
+            clipboardPeers.remove(peer)
+            clipboardBaselines.removeValue(forKey: peer)
+        }
+        UserDefaults.standard.set(clipboardPeers.sorted(), forKey: "clipboardPeers")
+    }
+
+    private func exchangeClipboard(_ session: MacTrustHandshake.Session, payload: [String: Any]) throws -> Data {
+        guard clipboardPeers.contains(session.peerId), let trustHandshake,
+              Set(payload.keys) == ["sessionId", "sequence", "cursor", "kind", "data"],
+              let rawSequence = payload["sequence"] as? String, let sequence = Int(rawSequence),
+              rawSequence == String(sequence), sequence > 0,
+              let cursor = payload["cursor"] as? String, cursor.isEmpty || (try? TrustWire.decode(cursor).count) == 32,
+              let kind = payload["kind"] as? String, let data = payload["data"] as? String else {
+            throw TrustWire.Failure.revoked
+        }
+        let incoming = try ClipboardItem.decode(kind: kind, data: data)
+        return try trustHandshake.withClipboardSession(session.id, sequence: sequence) {
+            let board = NSPasteboard.general
+            if board.changeCount != clipboardCount {
+                clipboardCount = board.changeCount
+                clipboardIsLocal = true
+                clipboardCursor = nil
+            }
+            var outgoing: ClipboardItem?
+            if let incoming {
+                let type: NSPasteboard.PasteboardType
+                switch incoming.kind {
+                case "text": type = .string
+                default: type = incoming.bytes.starts(with: [137, 80, 78, 71]) ? .png : .init("public.jpeg")
+                }
+                let item = NSPasteboardItem()
+                guard item.setData(incoming.bytes, forType: type) else { throw TrustWire.Failure.invalidMessage }
+                board.clearContents()
+                guard board.writeObjects([item]) else { throw TrustWire.Failure.invalidMessage }
+                clipboardCount = board.changeCount
+                clipboardIsLocal = false
+                clipboardCursor = nil
+            }
+            let next: String
+            if let clipboardCursor { next = clipboardCursor }
+            else {
+                next = try TrustWire.random()
+                clipboardCursor = next
+            }
+            if incoming == nil, clipboardIsLocal, clipboardBaselines[session.peerId] != clipboardCount, cursor != next {
+                if let type = board.availableType(from: [.png, .tiff, .init("public.jpeg"), .init("public.heic")]),
+                   let image = board.data(forType: type) {
+                    outgoing = ClipboardItem.image(image)
+                } else if let text = board.string(forType: .string) {
+                    outgoing = try? ClipboardItem(kind: "text", bytes: Data(text.utf8))
+                }
+            }
+            if board.changeCount != clipboardCount { outgoing = nil }
+            return try TrustWire.canonical(["cursor": next, "kind": outgoing?.kind ?? "none",
+                "data": TrustWire.encode(outgoing?.bytes ?? Data())])
+        }
+    }
+    #endif
+
     let trustStore: MacTrustStore
     init(trustStore: MacTrustStore = MacTrustStore(),
          outgoingRecovery: OutgoingRecovery = OutgoingRecovery(url: OutgoingRecovery.defaultURL)) {
@@ -155,6 +226,12 @@ final class ReceivePanel: ObservableObject {
                     self.receiveIssue = (title, detail)
                 }
             }
+            #if os(macOS)
+            listener.exchangeClipboard = { [weak self, weak listener] session, payload in
+                guard let self, let listener, self.receiver === listener else { throw TrustWire.Failure.revoked }
+                return try self.exchangeClipboard(session, payload: payload)
+            }
+            #endif
             listener.presentManifest = { [weak self] consent in self?.present(consent) }
             receiver = listener
             if let proof = try? trustHandshake?.routeProof(listener.fingerprint) {
@@ -213,11 +290,17 @@ final class ReceivePanel: ObservableObject {
     }
 
     func forgetDevice(_ id: String) {
+        #if os(macOS)
+        setClipboard(false, for: id)
+        #endif
         trustStore.forget([id])
         trustedDevices = trustStore.devices
     }
 
     func forgetAllDevices() {
+        #if os(macOS)
+        clipboardPeers.forEach { setClipboard(false, for: $0) }
+        #endif
         trustStore.forgetAll()
         trustedDevices = trustStore.devices
     }

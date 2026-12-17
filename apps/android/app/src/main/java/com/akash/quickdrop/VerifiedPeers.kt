@@ -181,6 +181,9 @@ internal class VerifiedPeers(context: Context) : TrustDirectory {
         require(session.revision == revision() && get(session.peerId) != null)
         sessions[session.sessionId] = session
     }
+    @Synchronized fun deactivate(sessionId: String) {
+        sessions.remove(sessionId)
+    }
     @Synchronized override fun active(sessionId: String, now: Long): AuthenticatedTrustSession? {
         val session = sessions[sessionId] ?: return null
         if (now >= session.expires || session.revision != revision() || get(session.peerId) == null) {

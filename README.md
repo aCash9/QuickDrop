@@ -39,6 +39,16 @@ QuickDrop remembers verified devices. Each batch still needs approval. The limit
 
 *The illustrated demo uses a physical Android phone, an iPhone simulator and native Mac panels with sample transfer data.*
 
+## Sync your clipboard
+
+Requires QuickDrop 1.1.0 or later on both devices.
+
+1. Pair a Mac with an iPhone or Android phone. On both devices, open **Options → Paired devices** and turn on **Clipboard Sync** for the other device. A phone syncs with one Mac at a time.
+2. Leave QuickDrop running on the Mac. Copy text or an image on either device, then open QuickDrop on the phone while both devices are on the same network.
+3. Paste on the other device. If you copy several items before opening the phone app, QuickDrop syncs the latest item if it’s text or an image. It replaces the destination clipboard automatically.
+
+QuickDrop keeps no clipboard history. Copies made before enabling sync are skipped. Clipboard images may be resized to fit 2,048 pixels per side, and the encoded text or image must fit within 2 MiB. iPhone may ask for permission to read text or images copied in another app. Android needs QuickDrop to have focus. Pause sharing or turn off **Clipboard Sync** on either device to stop it.
+
 ## Privacy and pairing
 
 - Nearby discovery finds devices on the local network. A QR code can help locate a device if discovery misses it. Always check the pairing codes.

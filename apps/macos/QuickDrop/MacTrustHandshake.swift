@@ -9,6 +9,7 @@ final class MacTrustHandshake {
         let generation: UInt64
         let trustRevision: UInt64
         let confirmation: Approval?
+        let knownOnly: Bool
     }
 
     private let identity: MacSigningIdentity
@@ -24,6 +25,8 @@ final class MacTrustHandshake {
         let peerKey: Data
         let peerName: String
         let deadline: TimeInterval
+        let clipboardOnly: Bool
+        var clipboardSequence = 0
     }
     private var active: [String: Session] = [:]
     private var generation: UInt64 = 0
@@ -36,7 +39,7 @@ final class MacTrustHandshake {
         self.clock = clock
     }
 
-    func hello(_ body: Data, tlsPin: String, receiverName: String,
+    func hello(_ body: Data, tlsPin: String, receiverName: String, knownOnly: Bool = false,
                present: (String, String, @escaping (Bool) -> Void) -> Void) throws -> Data {
         let message = try TrustWire.parse(body, keys: TrustWire.helloKeys)
         guard let encodedKey = message["senderKey"] as? String,
@@ -61,6 +64,10 @@ final class MacTrustHandshake {
         let now = clock()
         pending = pending.filter { $0.value.deadline > now }
         let peerId = MacSigningIdentity.deviceId(for: peerKey)
+        guard !knownOnly || (senderVerification == "known" && store.contains(peerKey)) else {
+            throw TrustWire.Failure.revoked
+        }
+        active = active.filter { $0.value.deadline > now }
         if let previous = pending.first(where: { MacSigningIdentity.deviceId(for: $0.value.peerKey) == peerId }) {
             let oldFields = try TrustWire.parse(previous.value.transcript, keys: TrustWire.transcriptKeys)
             guard oldFields["senderVerification"] as? String == "known",
@@ -86,7 +93,7 @@ final class MacTrustHandshake {
             ? Approval() : nil
         pending[sessionId] = Pending(transcript: transcript, peerKey: peerKey, peerName: peerName,
                                      deadline: now + 60, generation: generation,
-                                     trustRevision: store.revision, confirmation: confirmation)
+                                     trustRevision: store.revision, confirmation: confirmation, knownOnly: knownOnly)
         if let confirmation {
             present(peerName, TrustWire.comparisonCode(transcript)) { confirmation.resolve($0) }
         }
@@ -117,9 +124,15 @@ final class MacTrustHandshake {
         defer { lock.unlock() }
         guard item.generation == generation, item.trustRevision == store.revision,
               item.deadline > clock() else { throw TrustWire.Failure.revoked }
-        try store.verify(publicKey: item.peerKey, name: item.peerName)
-        active[sessionId] = Session(id: sessionId, peerId: MacSigningIdentity.deviceId(for: item.peerKey),
-            peerKey: item.peerKey, peerName: item.peerName, deadline: item.deadline + 840)
+        if item.knownOnly {
+            guard store.contains(item.peerKey) else { throw TrustWire.Failure.revoked }
+        } else {
+            try store.verify(publicKey: item.peerKey, name: item.peerName)
+        }
+        let peerId = MacSigningIdentity.deviceId(for: item.peerKey)
+        if item.knownOnly { active = active.filter { !$0.value.clipboardOnly || $0.value.peerId != peerId } }
+        active[sessionId] = Session(id: sessionId, peerId: peerId, peerKey: item.peerKey,
+            peerName: item.peerName, deadline: item.deadline + 840, clipboardOnly: item.knownOnly)
         let reply = try TrustWire.canonical(["sessionId": sessionId, "transcriptHash": TrustWire.hash(transcript)])
         return try TrustWire.envelope("authenticated", payload: reply, signer: identity)
     }
@@ -136,6 +149,16 @@ final class MacTrustHandshake {
     func withSession<T>(_ id: String, _ action: () throws -> T) throws -> T {
         try lock.withLock {
             guard let session = active[id], session.deadline > clock(), store.contains(session.peerKey) else { throw TrustWire.Failure.revoked }
+            return try action()
+        }
+    }
+
+    func withClipboardSession<T>(_ id: String, sequence: Int, _ action: () throws -> T) throws -> T {
+        try withSession(id) {
+            guard let session = active[id], session.clipboardOnly, sequence > session.clipboardSequence else {
+                throw TrustWire.Failure.revoked
+            }
+            active[id]?.clipboardSequence = sequence
             return try action()
         }
     }

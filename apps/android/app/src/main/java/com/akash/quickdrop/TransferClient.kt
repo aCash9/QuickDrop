@@ -61,7 +61,7 @@ internal class TransferClient(private val resolver: ContentResolver, private val
         }
         control.check()
         persist(record.copy(state = "waiting", message = "Waiting for identity verification and file approval"))
-        val (peer, session) = TrustClient(upload, identity, peers).authenticate(endpoint, pin, compare)
+        val (peer, session) = TrustClient(upload, identity, peers).authenticate(endpoint, pin, compare = compare)
         record = OutgoingRecovery.bind(record, identity.deviceId, peer)
         val manifest = record.manifest
         val wall = System.currentTimeMillis()

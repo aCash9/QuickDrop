@@ -17,4 +17,4 @@ xcrun swiftc -module-cache-path "$build/module-cache" \
     "$macos/QuickDrop/OutgoingTransfer.swift" \
     "$macos/QuickDrop/ReceivePanel.swift" \
     "$macos/Tests/LifecycleTests.swift" -o "$build/lifecycle-tests"
-"$build/lifecycle-tests"
+"$build/lifecycle-tests" "$macos/../../protocol/fixtures/v2-clipboard-cases.json"

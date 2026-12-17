@@ -248,6 +248,7 @@ final class ManifestReceiver {
         guard let object = try JSONSerialization.jsonObject(with: payload) as? [String: Any],
               try TrustWire.canonical(object) == payload else { throw TrustWire.Failure.invalidMessage }
         guard let id = object["sessionId"] as? String, let session = trust.session(id) else { throw TransferFailure(401, "invalid-session") }
+        guard session.clipboardOnly == (operation == "clipboard") else { throw TransferFailure(401, "invalid-session") }
         _ = try TrustWire.open(envelope, operation: operation, key: session.peerKey)
         return (session, object)
     }

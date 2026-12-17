@@ -319,6 +319,51 @@ struct LifecycleTests {
         try Data("broken".utf8).write(to: recovery.url)
         panel.restoreOutgoing()
         check(panel.recoveryError != nil, "corrupt recovery blocks new sends")
+        // Reuse production authentication and request parsing for the clipboard client.
+        try receiverStore.verify(publicKey: sender.publicKey, name: "Phone")
+        try senderStore.verify(publicKey: receiver.publicKey, name: "Mac")
+        senderStore.bind(receiver.publicKey, toTLSPin: pin)
+        let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf:
+            URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String: [String: String]]
+        let empty = fixture["empty"]!
+        let text = fixture["text"]!
+        let image = fixture["image"]!
+        LifecycleProtocol.handler = { request in
+            let body = LifecycleProtocol.body(request)
+            switch request.url!.path {
+            case "/v2/clipboard-hello":
+                return (200, try handshake.hello(body, tlsPin: pin, receiverName: "Mac", knownOnly: true) { _, _, _ in
+                    fatalError("Clipboard auth requested pairing")
+                })
+            case "/v2/authenticate":
+                return (200, try handshake.authenticate(body))
+            case "/v2/clipboard":
+                let (session, payload) = try engine.session(body, operation: "clipboard")
+                let fields = try TrustWire.parse(TrustWire.canonical(payload), keys: ["cursor", "data", "kind", "sequence", "sessionId"])
+                switch fields["sequence"] as? String {
+                case "1":
+                    guard fields["cursor"] as? String == "", fields["kind"] as? String == "none" else { throw URLError(.badServerResponse) }
+                    return (200, try handshake.withClipboardSession(session.id, sequence: 1) { try TrustWire.canonical(image) })
+                case "2":
+                    guard fields["cursor"] as? String == image["cursor"], fields["kind"] as? String == text["kind"],
+                          fields["data"] as? String == text["data"] else { throw URLError(.badServerResponse) }
+                    return (200, try handshake.withClipboardSession(session.id, sequence: 2) { try TrustWire.canonical(empty) })
+                default: throw URLError(.badServerResponse)
+                }
+            default: throw URLError(.unsupportedURL)
+            }
+        }
+        let clipboard = PhoneUpload(endpoint: endpoint, pin: pin, configuration: config)
+        defer { clipboard.close() }
+        _ = try await clipboard.pair(identity: sender, store: senderStore, peerName: "Mac", knownOnly: true) { _, _ in false }
+        let (cursor, received) = try await clipboard.syncClipboard(identity: sender, cursor: "", sequence: 1, item: nil)
+        check(received?.kind == "image" && received.map { TrustWire.encode($0.bytes) } == image["data"], "clipboard receives a PNG")
+        let outgoing = try ClipboardItem.decode(kind: text["kind"]!, data: text["data"]!)
+        let (_, echo) = try await clipboard.syncClipboard(identity: sender, cursor: cursor, sequence: 2, item: outgoing)
+        check(echo == nil, "clipboard push can be acknowledged without an echo")
+        rejects("invalid clipboard UTF-8") { _ = try ClipboardItem(kind: "text", bytes: Data([255])) }
+        rejects("oversized clipboard text") { _ = try ClipboardItem(kind: "text", bytes: Data(repeating: 65, count: ClipboardItem.limit + 1)) }
+        rejects("truncated clipboard image") { _ = try ClipboardItem(kind: "image", bytes: Data([137, 80, 78, 71])) }
         print("Mac lifecycle regression: \(checks) checks passed")
     }
 }
