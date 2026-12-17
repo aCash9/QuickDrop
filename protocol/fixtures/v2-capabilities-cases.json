@@ -1,0 +1,27 @@
+[
+  {
+    "name": "canonical-supported",
+    "wire": "{\"features\":[\"mutual-p256\",\"manifest\",\"receipts\"],\"versions\":[2]}",
+    "accepted": true
+  },
+  {
+    "name": "unsorted-keys",
+    "wire": "{\"versions\":[2],\"features\":[\"mutual-p256\",\"manifest\",\"receipts\"]}",
+    "accepted": false
+  },
+  {
+    "name": "missing-feature",
+    "wire": "{\"features\":[\"mutual-p256\",\"manifest\"],\"versions\":[2]}",
+    "accepted": false
+  },
+  {
+    "name": "unsupported-version",
+    "wire": "{\"features\":[\"mutual-p256\",\"manifest\",\"receipts\"],\"versions\":[1]}",
+    "accepted": false
+  },
+  {
+    "name": "unknown-feature",
+    "wire": "{\"features\":[\"future\",\"receipts\",\"manifest\",\"mutual-p256\"],\"versions\":[2]}",
+    "accepted": true
+  }
+]

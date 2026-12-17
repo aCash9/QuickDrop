@@ -1,0 +1,19 @@
+.DS_Store
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+DerivedData/
+xcuserdata/
+
+# Private project notes and release working files
+/docs/
+*.md
+!/README.md
+!/AGENTS.md
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+keystore.properties

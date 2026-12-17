@@ -1,0 +1,162 @@
+[
+  {
+    "name": "both-known",
+    "direction": "android-to-mac",
+    "senderVerification": "known",
+    "receiverVerification": "known",
+    "senderConfirmed": 0,
+    "receiverConfirmed": 0,
+    "senderKeyMatches": 1,
+    "expected": "authenticated"
+  },
+  {
+    "name": "receiver-remembers-sender",
+    "direction": "android-to-mac",
+    "senderVerification": "compare",
+    "receiverVerification": "known",
+    "senderConfirmed": 1,
+    "receiverConfirmed": 1,
+    "senderKeyMatches": 1,
+    "expected": "authenticated"
+  },
+  {
+    "name": "sender-remembers-receiver",
+    "direction": "android-to-mac",
+    "senderVerification": "known",
+    "receiverVerification": "compare",
+    "senderConfirmed": 1,
+    "receiverConfirmed": 1,
+    "senderKeyMatches": 1,
+    "expected": "authenticated"
+  },
+  {
+    "name": "remembering-receiver-must-confirm",
+    "direction": "android-to-mac",
+    "senderVerification": "compare",
+    "receiverVerification": "known",
+    "senderConfirmed": 1,
+    "receiverConfirmed": 0,
+    "senderKeyMatches": 1,
+    "expected": "waiting"
+  },
+  {
+    "name": "remembering-sender-must-confirm",
+    "direction": "android-to-mac",
+    "senderVerification": "known",
+    "receiverVerification": "compare",
+    "senderConfirmed": 0,
+    "receiverConfirmed": 1,
+    "senderKeyMatches": 1,
+    "expected": "waiting"
+  },
+  {
+    "name": "both-new",
+    "direction": "android-to-mac",
+    "senderVerification": "compare",
+    "receiverVerification": "compare",
+    "senderConfirmed": 1,
+    "receiverConfirmed": 1,
+    "senderKeyMatches": 1,
+    "expected": "authenticated"
+  },
+  {
+    "name": "lost-authentication-reply",
+    "direction": "android-to-mac",
+    "senderVerification": "compare",
+    "receiverVerification": "known",
+    "senderConfirmed": 1,
+    "receiverConfirmed": 1,
+    "senderKeyMatches": 1,
+    "expected": "authenticated"
+  },
+  {
+    "name": "replaced-receiver-key",
+    "direction": "android-to-mac",
+    "senderVerification": "known",
+    "receiverVerification": "known",
+    "senderConfirmed": 0,
+    "receiverConfirmed": 0,
+    "senderKeyMatches": 0,
+    "expected": "restart-compare"
+  },
+  {
+    "name": "both-known",
+    "direction": "mac-to-android",
+    "senderVerification": "known",
+    "receiverVerification": "known",
+    "senderConfirmed": 0,
+    "receiverConfirmed": 0,
+    "senderKeyMatches": 1,
+    "expected": "authenticated"
+  },
+  {
+    "name": "receiver-remembers-sender",
+    "direction": "mac-to-android",
+    "senderVerification": "compare",
+    "receiverVerification": "known",
+    "senderConfirmed": 1,
+    "receiverConfirmed": 1,
+    "senderKeyMatches": 1,
+    "expected": "authenticated"
+  },
+  {
+    "name": "sender-remembers-receiver",
+    "direction": "mac-to-android",
+    "senderVerification": "known",
+    "receiverVerification": "compare",
+    "senderConfirmed": 1,
+    "receiverConfirmed": 1,
+    "senderKeyMatches": 1,
+    "expected": "authenticated"
+  },
+  {
+    "name": "remembering-receiver-must-confirm",
+    "direction": "mac-to-android",
+    "senderVerification": "compare",
+    "receiverVerification": "known",
+    "senderConfirmed": 1,
+    "receiverConfirmed": 0,
+    "senderKeyMatches": 1,
+    "expected": "waiting"
+  },
+  {
+    "name": "remembering-sender-must-confirm",
+    "direction": "mac-to-android",
+    "senderVerification": "known",
+    "receiverVerification": "compare",
+    "senderConfirmed": 0,
+    "receiverConfirmed": 1,
+    "senderKeyMatches": 1,
+    "expected": "waiting"
+  },
+  {
+    "name": "both-new",
+    "direction": "mac-to-android",
+    "senderVerification": "compare",
+    "receiverVerification": "compare",
+    "senderConfirmed": 1,
+    "receiverConfirmed": 1,
+    "senderKeyMatches": 1,
+    "expected": "authenticated"
+  },
+  {
+    "name": "lost-authentication-reply",
+    "direction": "mac-to-android",
+    "senderVerification": "compare",
+    "receiverVerification": "known",
+    "senderConfirmed": 1,
+    "receiverConfirmed": 1,
+    "senderKeyMatches": 1,
+    "expected": "authenticated"
+  },
+  {
+    "name": "replaced-receiver-key",
+    "direction": "mac-to-android",
+    "senderVerification": "known",
+    "receiverVerification": "known",
+    "senderConfirmed": 0,
+    "receiverConfirmed": 0,
+    "senderKeyMatches": 0,
+    "expected": "restart-compare"
+  }
+]

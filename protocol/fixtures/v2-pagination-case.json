@@ -1,0 +1,25 @@
+{
+  "manifestCount": 10000,
+  "pageSize": 100,
+  "expectedPages": 100,
+  "maxEnvelopeBytes": 262144,
+  "controlLimitBytes": 4194304,
+  "queries": [
+    {
+      "startIndex": 0,
+      "nextIndex": 100
+    },
+    {
+      "startIndex": 9900,
+      "nextIndex": 10000
+    },
+    {
+      "startIndex": 10000,
+      "nextIndex": 10000
+    }
+  ],
+  "invalidIndices": [
+    -1,
+    10001
+  ]
+}

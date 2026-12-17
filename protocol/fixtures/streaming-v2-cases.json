@@ -1,0 +1,39 @@
+{
+  "directions": ["android-to-mac", "mac-to-android"],
+  "negotiation": [
+    {"name":"both-support", "local":true, "remote":true, "offerSent":false, "expected":"stream"},
+    {"name":"old-receiver", "local":true, "remote":false, "offerSent":false, "expected":"ordinary-v2"},
+    {"name":"old-sender", "local":false, "remote":true, "offerSent":false, "expected":"ordinary-v2"},
+    {"name":"failure-after-offer", "local":true, "remote":false, "offerSent":true, "expected":"fail"}
+  ],
+  "resume": [
+    {"name":"verified-prefix", "sourceHex":"616263", "prefixHex":"61", "stable":true, "available":true, "expected":"resume"},
+    {"name":"changed-prefix", "sourceHex":"786263", "prefixHex":"61", "stable":true, "available":true, "expected":"new-transfer"},
+    {"name":"same-metadata-unstable-generation", "sourceHex":"616263", "prefixHex":"61", "stable":false, "available":true, "expected":"new-transfer"},
+    {"name":"non-reopenable-lost-handle", "sourceHex":"616263", "prefixHex":"61", "stable":true, "available":false, "expected":"new-transfer"},
+    {"name":"shorter-source", "sourceHex":"61", "prefixHex":"6162", "stable":true, "available":true, "expected":"new-transfer"},
+    {"name":"empty-prefix", "sourceHex":"616263", "prefixHex":"", "stable":true, "available":true, "expected":"resume"}
+  ],
+  "finalize": [
+    {"name":"unknown-length", "stagedHex":"616263", "digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "size":3, "maxSize":16, "knownSize":null, "live":true, "expected":"saved"},
+    {"name":"unknown-empty", "stagedHex":"", "digest":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "size":0, "maxSize":0, "knownSize":null, "live":true, "expected":"saved"},
+    {"name":"known-length", "stagedHex":"616263", "digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "size":3, "maxSize":3, "knownSize":3, "live":true, "expected":"saved"},
+    {"name":"digest-mismatch", "stagedHex":"616278", "digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "size":3, "maxSize":16, "knownSize":null, "live":true, "expected":"digest-mismatch"},
+    {"name":"truncated-final", "stagedHex":"6162", "digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "size":3, "maxSize":16, "knownSize":null, "live":true, "expected":"length-mismatch"},
+    {"name":"known-underrun", "stagedHex":"616263", "digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "size":3, "maxSize":4, "knownSize":4, "live":true, "expected":"length-mismatch"},
+    {"name":"unknown-exceeds-bound", "stagedHex":"616263", "digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "size":3, "maxSize":2, "knownSize":null, "live":true, "expected":"stream-limit"},
+    {"name":"expired-session-before-finish", "stagedHex":"616263", "digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "size":3, "maxSize":16, "knownSize":null, "live":false, "expected":"unauthorized"}
+  ],
+  "recovery": [
+    {"name":"lost-chunk-ack", "event":"disconnect", "expected":"retain-prefix"},
+    {"name":"session-expiry", "event":"authorization-expired", "expected":"fresh-consent"},
+    {"name":"cancel", "event":"cancel", "expected":"delete-unpublished"},
+    {"name":"pause", "event":"pause", "expected":"delete-unpublished"},
+    {"name":"forget", "event":"forget", "expected":"delete-unpublished"},
+    {"name":"declined-renewal", "event":"decline", "expected":"delete-unpublished"},
+    {"name":"staging-ttl", "event":"staging-expired", "expected":"delete-unpublished"},
+    {"name":"transfer-retention", "event":"transfer-expired", "expected":"tombstone"},
+    {"name":"uncertain-publish", "event":"publication-uncertain", "expected":"recovery-required"},
+    {"name":"lost-final-reply", "event":"receipt-durable", "expected":"return-receipt"}
+  ]
+}
