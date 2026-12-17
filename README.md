@@ -1,10 +1,16 @@
 # QuickDrop
 
-![QuickDrop showing nearby devices on Android and iPhone](media/quickdrop.png)
+![QuickDrop on Android beside a MacBook receiving a screenshot](media/quickdrop.png)
 
-Send photos, videos and files directly between Android, iPhone and Mac over the same local network. No account or cloud relay required.
+Prefer Android and work on a Mac? Send a screenshot straight from your phone to Downloads, or send a PDF back from the Mac menu bar. QuickDrop gives you an AirDrop-like workflow over local Wi-Fi. Pair once, approve each transfer, and skip the email to yourself.
 
-[Watch the 28-second walkthrough](media/QuickDrop.mp4) · [Install](#install) · [Send your first file](#send-your-first-file)
+QuickDrop runs on both devices and also supports iPhone. It uses its own transfer protocol, with no account or cloud relay.
+
+[Watch the 32-second illustrated walkthrough](media/QuickDrop.mp4) · [Install](#install) · [Send your first file](#send-your-first-file)
+
+![Full Android, MacBook and iPhone frames showing QuickDrop](media/devices.png)
+
+*The walkthrough uses a physical Android phone and an iPhone simulator alongside the native Mac interface with sample transfer data.*
 
 ## Install
 
@@ -35,7 +41,7 @@ QuickDrop for iPhone is distributed as source only. You need a Mac with Xcode, a
 2. Clone the whole repository. The iPhone target also compiles files in the Mac folder.
 
    ```sh
-   git clone --branch codex/v1-review https://github.com/aCash9/QuickDrop.git
+   git clone --branch release/1.0 https://github.com/aCash9/QuickDrop.git
    cd QuickDrop
    open apps/ios/QuickDrop.xcodeproj
    ```
