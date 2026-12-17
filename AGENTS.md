@@ -16,3 +16,9 @@ QuickDrop shares files over a local network between Android, iPhone and Mac.
 - Keep account authentication, device trust and Developer Mode prompts with the user. Never request passwords or signing keys in chat.
 - For Mac development, run the receiver setup script from the README. Quit the other Mac edition before starting. For iPhone, use a physical device when the Mac is listening on port 8765.
 - Check the build result and signing diagnostics before installing. Ask before replacing an installed app. Keep team IDs, local signing overrides and provisioning files out of commits.
+
+## Release documentation
+
+- Keep direct downloads, supported OS versions and the first transfer above developer setup. Preserve the iPhone, installation and build anchors used by release notes.
+- Check the published asset names and SHA-256 digests before updating links. Pin release build examples to the matching tag. Keep the iPhone source-only requirement and Mac notarization status visible.
+- Keep advanced setup and test instructions in expandable README sections. Confirm links, commands and minimum versions against the release tree.

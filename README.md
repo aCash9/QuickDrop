@@ -1,47 +1,88 @@
 # QuickDrop
 
+**Love your Mac? Prefer Android?** Send a screenshot from your phone straight to your Mac’s Downloads folder, or send a PDF back from the menu bar. QuickDrop runs on both devices and shares files over local Wi-Fi without an account or cloud relay.
+
+[**Download Android APK**](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/QuickDrop-1.0.0.apk) · [**Download Mac ZIP**](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/QuickDrop-Community.zip) · [**Set up iPhone**](#iphone) · [Watch the 32-second demo](media/QuickDrop.mp4)
+
 ![QuickDrop on Android beside a MacBook receiving a screenshot](media/quickdrop.png)
-
-Prefer Android and work on a Mac? Send a screenshot straight from your phone to Downloads, or send a PDF back from the Mac menu bar. QuickDrop gives you an AirDrop-like workflow over local Wi-Fi. Pair once, approve each transfer, and skip the email to yourself.
-
-QuickDrop runs on both devices and also supports iPhone. It uses its own transfer protocol, with no account or cloud relay.
-
-[Watch the 32-second illustrated walkthrough](media/QuickDrop.mp4) · [Install](#install) · [Send your first file](#send-your-first-file)
-
-![Full Android, MacBook and iPhone frames showing QuickDrop](media/devices.png)
-
-*The walkthrough uses a physical Android phone and an iPhone simulator alongside the native Mac interface with sample transfer data.*
 
 ## Install
 
-The v1.0.0 downloads are pending publication. Once published, open [Releases](https://github.com/aCash9/QuickDrop/releases), select v1.0.0 and expand **Assets**. Android and Mac have direct downloads. iPhone requires Xcode.
+Choose a download for each device from [QuickDrop v1.0.0](https://github.com/aCash9/QuickDrop/releases/tag/v1.0.0). Both devices need QuickDrop. It uses its own protocol and cannot send directly to AirDrop or Quick Share.
+
+| Device | Minimum version | Get started | Receiving |
+| --- | --- | --- | --- |
+| Android | Android 8.0 | [Install the APK](#android) | In the background while the sharing service is active |
+| Mac | macOS 14, Intel or Apple silicon | [Open the community ZIP](#mac-community-edition) | From the menu bar while QuickDrop is running |
+| iPhone | iOS 17 | [Build from source with Xcode](#iphone) | Keep QuickDrop open and the phone unlocked |
 
 ### Android
 
-1. Download `QuickDrop-1.0.0.apk` on your phone.
-2. To verify the download on a Mac, run `shasum -a 256 QuickDrop-1.0.0.apk` and compare it with the APK entry in `SHA256SUMS`. Open the APK on Android. If Android asks, allow installs from your browser or file manager in Settings, then return to the installer.
-3. Install and open QuickDrop. Allow notifications and nearby network permissions when prompted. You can turn off the install permission afterward.
-
-See [Android Help](https://support.google.com/android/answer/9457058) for installation settings.
+Open the [APK](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/QuickDrop-1.0.0.apk) on your phone. If prompted, [allow installation from your browser or file manager](https://support.google.com/android/answer/9457058), then tap **Install**. You can turn that permission off afterward. Open QuickDrop and allow notifications to see incoming requests.
 
 ### Mac community edition
 
-1. Download `QuickDrop-Community.zip` and `SHA256SUMS` from the release. In Terminal, from the download folder, run `shasum -a 256 QuickDrop-Community.zip` and compare the result with the checksum file.
-2. Unzip the archive and move QuickDrop to Applications. Open it.
-3. This ad hoc signed build is not notarized. If macOS blocks it, verify you trust the download, then open **System Settings → Privacy & Security → Open Anyway** after the launch attempt. See [Apple’s guidance](https://support.apple.com/en-us/102445).
-4. Find QuickDrop in the menu bar. Allow local network access and approve legitimate Keychain prompts for its pairing identity.
+Unzip the [Mac download](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/QuickDrop-Community.zip), move **QuickDrop** to **Applications** and open it. Look for the arrows in the menu bar. Allow local network and Downloads access when prompted. No Xcode or Apple developer account is required.
 
-The community edition uses the login Keychain. The Xcode development build uses the Data Protection Keychain with a team-provisioned access group. Quit one edition before opening the other because both use port 8765. Pair again when switching editions. Updates may prompt for Keychain access again.
+The community app is ad hoc signed and unnotarized. If macOS blocks it, [verify the download](#verify-downloads) and review [Apple’s guidance](https://support.apple.com/en-us/102445). Only if you trust the app, use **System Settings → Privacy & Security → Open Anyway** after the launch attempt.
 
-### iPhone
+## Send your first file
 
-QuickDrop for iPhone is distributed as source only. You need a Mac with Xcode, an Apple Account and an iPhone running iOS 17 or later. A free Personal Team can sign apps for your own devices. Expect to rebuild after seven days. See [Apple’s membership comparison](https://developer.apple.com/support/compare-memberships/).
+1. Connect both devices to the same Wi-Fi and open QuickDrop on each.
+2. Select the nearby device and choose **Pair**. Compare the codes on both screens. Confirm only if they match.
+3. Choose one or more files, check the destination and send. On Android you can also use **Share → QuickDrop** from another app.
+4. Review the request on the other device and accept it. Find your files in **Downloads** on Android and Mac, or **Files → On My iPhone → QuickDrop** on iPhone.
+
+QuickDrop remembers verified devices. Each batch still needs approval. The limit is **1 GiB per file**.
+
+![Android, Mac and iPhone showing the QuickDrop interface](media/devices.png)
+
+*The illustrated demo uses a physical Android phone, an iPhone simulator and native Mac panels with sample transfer data.*
+
+## Privacy and pairing
+
+- Nearby discovery finds devices on the local network. A QR code can help locate a device if discovery misses it. Always check the pairing codes.
+- Verified transfers use TLS to encrypt files in transit. If a device’s identity changes, confirm why before pairing again. To remove trust, open **Paired devices** in QuickDrop’s options and forget the device.
+- **Legacy sharing** uses an unverified sender and hides file details before approval. Prefer verified pairing.
+
+## Troubleshooting
+
+### If a device is missing
+
+- Refresh the nearby list. Check that the Wi-Fi network allows devices to reach each other. To locate a Mac, choose **Show QR Code** on the Mac and scan it in QuickDrop on your phone.
+- On iPhone, unlock the phone, reopen QuickDrop and enable **Available nearby**. Switching apps pauses receiving.
+- On Android, reopen QuickDrop after a restart. On Mac, quit any second copy of QuickDrop.
+
+**Interrupted transfer?** Check which files arrived before resending the missing ones.
+
+## Verify downloads
+
+<details>
+<summary>Compare the APK or ZIP with the published SHA-256 checksum</summary>
+
+Save [SHA256SUMS](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/SHA256SUMS) alongside your download. In Terminal on a Mac, open that folder and run the command for the file you downloaded.
+
+```sh
+shasum -a 256 QuickDrop-1.0.0.apk
+shasum -a 256 QuickDrop-Community.zip
+```
+
+Compare the full result with the matching entry in **SHA256SUMS** from the trusted release. If they differ, do not install the file.
+
+</details>
+
+## iPhone
+
+QuickDrop for iPhone is available as source only. You need a Mac, Xcode, an Apple Account and a physical iPhone. A free Personal Team works for testing on your own devices. Expect to sign again after seven days. See [Apple’s membership comparison](https://developer.apple.com/support/compare-memberships/).
+
+<details>
+<summary>Install QuickDrop on your iPhone with a Personal Team</summary>
 
 1. Install Xcode, launch it once and finish installing the iOS platform tools. In **Xcode → Settings → Accounts**, sign in with your Apple Account.
 2. Clone the whole repository. The iPhone target also compiles files in the Mac folder.
 
    ```sh
-   git clone --branch release/1.0 https://github.com/aCash9/QuickDrop.git
+   git clone --branch v1.0.0 https://github.com/aCash9/QuickDrop.git
    cd QuickDrop
    open apps/ios/QuickDrop.xcodeproj
    ```
@@ -51,9 +92,32 @@ QuickDrop for iPhone is distributed as source only. You need a Mac with Xcode, a
 5. Press **⌘R**. If iOS asks you to trust the developer, open **Settings → General → VPN & Device Management** and verify your own account. Open QuickDrop and allow local network access.
 6. If Xcode reports that an identifier is unavailable, choose a unique suffix. For an expired profile, reconnect the phone and run again with the same team. Avoid deleting the app to troubleshoot signing because this can remove local files.
 
-### Build the Mac app with your own team
+Use a physical iPhone alongside the Mac receiver. Simulator shares the Mac’s network ports, including QuickDrop’s TCP port 8765.
 
-Use this route for the Data Protection Keychain. You need macOS 14 or later and Xcode. Quit the community app first. Follow steps 1 and 2 above, then run these commands from the repository root.
+</details>
+
+## Build from source
+
+The Android app uses Kotlin and Jetpack Compose. The iPhone and Mac apps use SwiftUI and share transfer and pairing code in [apps/macos/QuickDrop](apps/macos/QuickDrop). The [protocol fixtures](protocol/fixtures) cover shared behavior. Clone the full repository to build the published version.
+
+```sh
+git clone --branch v1.0.0 https://github.com/aCash9/QuickDrop.git
+cd QuickDrop
+```
+
+For development, omit `--branch v1.0.0` to use the default branch. See the [contributor guide](AGENTS.md) before changing shared code.
+
+<details>
+<summary>Android developer build</summary>
+
+Open [apps/android](apps/android) in Android Studio with JDK 21 and Android SDK 37. Run the app or use `./gradlew :app:assembleDebug` from `apps/android`.
+
+</details>
+
+<details>
+<summary>Build the Mac app with your own team</summary>
+
+Use this route for the Data Protection Keychain. You need macOS 14 or later and Xcode. Quit the community app first. Sign in under **Xcode → Settings → Accounts**, then run these commands from the repository root.
 
 ```sh
 sh apps/macos/setup-receiver.sh
@@ -64,43 +128,30 @@ open apps/macos/QuickDrop.xcodeproj
 2. Keep the Keychain access group enabled. Xcode must provision it for your team. If provisioning fails, check the team and identifier or use the community ZIP. Leave the entitlement intact.
 3. Select **My Mac** and press **⌘R**. Open the menu bar icon, grant local network and Downloads access when prompted, then pair with your phone. Keep the same team and identifier for updates.
 
-### Ask a coding agent for setup help
+</details>
 
-> Read AGENTS.md and README.md. Check Xcode and my connected devices. Help me build QuickDrop for my chosen Apple device using automatic signing. Ask which team and unique bundle identifier to use. Keep signing edits local. Show me any account, trust or Developer Mode prompts I need to handle. Verify the build and wait for my approval before replacing an installed app.
-
-## Send your first file
-
-1. Open QuickDrop on both devices and connect them to the same Wi-Fi. Allow local network access when prompted. On Mac, open QuickDrop from the menu bar.
-2. Choose the nearby device and pair. Compare the codes on both screens and confirm only if they match. QuickDrop remembers the pairing.
-3. Choose files, review the destination and send. On the receiving device, review the request and accept it.
-4. Find the files in Downloads on Android and Mac, or in **Files → On My iPhone → QuickDrop** on iPhone.
-
-Each batch needs approval. The limit is 1 GiB per file. If a transfer stops, check which files arrived before sending again.
-
-## If a device is missing
-
-- Check that both devices can reach each other on the network. Refresh the nearby list. To locate a Mac, choose **Show QR Code** on the Mac and scan it in QuickDrop on the phone.
-- Keep QuickDrop open and **Available nearby** enabled on iPhone. Locking the screen or switching apps pauses receiving. Reopen the app to resume discovery.
-- On Android, allow notifications to review incoming requests in the background. Reopen QuickDrop after a restart.
-
-## Build from source
-
-| Platform | Setup |
-| --- | --- |
-| [Android](apps/android/) | Open in Android Studio with JDK 21 and Android SDK 37. Run the app or use `./gradlew :app:assembleDebug` from `apps/android`. |
-| [iPhone](apps/ios/QuickDrop.xcodeproj/) | Open in Xcode, choose your development team and run on iOS 17 or later. Use a physical iPhone alongside the Mac receiver because Simulator shares the Mac’s port 8765. |
-| [Mac](apps/macos/QuickDrop.xcodeproj/) | Use Xcode with automatic signing and a development team for Keychain access. Run `sh apps/macos/setup-receiver.sh` once from the repository root before launching the development build on macOS 14 or later. |
-
-### Community Mac build
+<details>
+<summary>Build the community Mac ZIP and compare Keychain options</summary>
 
 The community edition requires no Apple developer account. Each Mac stores its own pairing key in the login Keychain. Your development build uses the Data Protection Keychain with a team-provisioned access group. Switching editions requires pairing again.
-
 
 Run `sh apps/macos/build-community.sh` from the repository root with Xcode installed. The ZIP and SHA-256 checksum are in `apps/macos/build/community/`. This build uses ad hoc signing. It is unnotarized and macOS may block launch. A checksum verifies file integrity only when acquired from a trusted source.
 
 Quit the other QuickDrop build before launch because both use port 8765. The community app generates its TLS identity on first start. It has its own preferences, signing identity and recovery records. A changed executable may prompt for Keychain access after updates. Run `sh apps/macos/Tests/run-community.sh` to test identity reuse across local rebuilds using a disposable entry.
 
+</details>
+
+<details>
+<summary>Ask a coding agent for setup help</summary>
+
+> Read AGENTS.md and README.md. Check Xcode and my connected devices. Help me build QuickDrop for my chosen Apple device using automatic signing. Ask which team and unique bundle identifier to use. Keep signing edits local. Show me any account, trust or Developer Mode prompts I need to handle. Verify the build and wait for my approval before replacing an installed app.
+
+</details>
+
 ## Run checks
+
+<details>
+<summary>Protocol, Android and Mac regression commands</summary>
 
 From the repository root, run the shared protocol tests and platform checks as applicable.
 
@@ -114,3 +165,5 @@ sh apps/macos/Tests/run-lifecycle.sh
 ```
 
 These checks cover protocol fixtures and local app behavior. Verify discovery, pairing and transfers on real devices before releasing.
+
+</details>
