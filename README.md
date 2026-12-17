@@ -2,7 +2,7 @@
 
 **Love your Mac? Prefer Android?** Send a screenshot from your phone straight to your Mac’s Downloads folder, or send a PDF back from the menu bar. QuickDrop runs on both devices and shares files over local Wi-Fi without an account or cloud relay.
 
-[**Download Android APK**](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/QuickDrop-1.0.0.apk) · [**Download Mac ZIP**](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/QuickDrop-Community.zip) · [**Set up iPhone**](#iphone) · [Watch the 32-second demo](media/QuickDrop.mp4)
+[**Download Android APK**](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/QuickDrop-1.0.0.apk) · [**Download Mac ZIP**](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/QuickDrop-Community.zip) · [**Set up iPhone**](#iphone) · [Watch the 18-second demo](media/QuickDrop.mp4)
 
 ![QuickDrop on Android beside a MacBook receiving a screenshot](media/quickdrop.png)
 
