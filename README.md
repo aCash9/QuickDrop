@@ -2,9 +2,9 @@
 
 **Love your Mac? Prefer Android?** Send a screenshot from your phone straight to your Mac’s Downloads folder, or send a PDF back from the menu bar. You can also [sync copied text and images](#sync-your-clipboard) between your phone and Mac. QuickDrop works over local Wi-Fi without an account or cloud relay.
 
-[**Download Android APK**](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-1.1.0.apk) · [**Download Mac ZIP**](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-Community.zip) · [**Set up iPhone**](#iphone) · [Watch the 23-second demo](media/QuickDrop.mp4)
+[**Download Android APK**](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-1.1.0.apk) · [**Download Mac ZIP**](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-Community.zip) · [**Set up iPhone**](#iphone) · [Watch the 19-second demo](media/QuickDrop.mp4)
 
-![QuickDrop on Android beside a MacBook receiving a screenshot](media/quickdrop.png)
+[![Send files and sync clipboards between Android and Mac](media/QuickDrop-thumbnail.png)](media/QuickDrop.mp4)
 
 ## Install
 
@@ -37,7 +37,7 @@ QuickDrop remembers verified devices. Each batch still needs approval. The limit
 
 ![Android, Mac and iPhone showing the QuickDrop interface](media/devices.png)
 
-*The illustrated demo shows file sharing and Clipboard Sync using a physical Android phone, an iPhone simulator and native Mac panels with sample data.*
+*The illustrated demo shows file sharing and Clipboard Sync using a physical Android phone, an iPhone simulator and native Mac panels with sample data and an illustrated Android notification.*
 
 ## Sync your clipboard
 
