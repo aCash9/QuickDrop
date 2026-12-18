@@ -227,7 +227,12 @@ class ReceiveService : Service() {
         val open = PendingIntent.getActivity(this, 1,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, channel)
+        return Notification.Builder(this, channel).apply {
+            if (channel == "availability") {
+                addAction(Notification.Action.Builder(null, getString(R.string.sync_clipboard),
+                    ClipboardActivity.pendingIntent(this@ReceiveService)).build())
+            }
+        }
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title).setContentIntent(open)
     }

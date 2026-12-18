@@ -1,14 +1,14 @@
 # QuickDrop
 
-**Love your Mac? Prefer Android?** Send a screenshot from your phone straight to your Mac’s Downloads folder, or send a PDF back from the menu bar. QuickDrop runs on both devices and shares files over local Wi-Fi without an account or cloud relay.
+**Love your Mac? Prefer Android?** Send a screenshot from your phone straight to your Mac’s Downloads folder, or send a PDF back from the menu bar. You can also [sync copied text and images](#sync-your-clipboard) between your phone and Mac. QuickDrop works over local Wi-Fi without an account or cloud relay.
 
-[**Download Android APK**](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/QuickDrop-1.0.0.apk) · [**Download Mac ZIP**](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/QuickDrop-Community.zip) · [**Set up iPhone**](#iphone) · [Watch the 18-second demo](media/QuickDrop.mp4)
+[**Download Android APK**](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-1.1.0.apk) · [**Download Mac ZIP**](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-Community.zip) · [**Set up iPhone**](#iphone) · [Watch the 23-second demo](media/QuickDrop.mp4)
 
 ![QuickDrop on Android beside a MacBook receiving a screenshot](media/quickdrop.png)
 
 ## Install
 
-Choose a download for each device from [QuickDrop v1.0.0](https://github.com/aCash9/QuickDrop/releases/tag/v1.0.0). Both devices need QuickDrop. It uses its own protocol and cannot send directly to AirDrop or Quick Share.
+Choose a download for each device from [QuickDrop v1.1.0](https://github.com/aCash9/QuickDrop/releases/tag/v1.1.0). Both devices need QuickDrop. It uses its own protocol and cannot send directly to AirDrop or Quick Share.
 
 | Device | Minimum version | Get started | Receiving |
 | --- | --- | --- | --- |
@@ -18,11 +18,11 @@ Choose a download for each device from [QuickDrop v1.0.0](https://github.com/aCa
 
 ### Android
 
-Open the [APK](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/QuickDrop-1.0.0.apk) on your phone. If prompted, [allow installation from your browser or file manager](https://support.google.com/android/answer/9457058), then tap **Install**. You can turn that permission off afterward. Open QuickDrop and allow notifications to see incoming requests.
+Open the [APK](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-1.1.0.apk) on your phone. If prompted, [allow installation from your browser or file manager](https://support.google.com/android/answer/9457058), then tap **Install**. You can turn that permission off afterward. Open QuickDrop and allow notifications to see incoming requests.
 
 ### Mac community edition
 
-Unzip the [Mac download](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/QuickDrop-Community.zip), move **QuickDrop** to **Applications** and open it. Look for the arrows in the menu bar. Allow local network and Downloads access when prompted. No Xcode or Apple developer account is required.
+Unzip the [Mac download](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-Community.zip), move **QuickDrop** to **Applications** and open it. Look for the arrows in the menu bar. Allow local network and Downloads access when prompted. No Xcode or Apple developer account is required.
 
 The community app is ad hoc signed and unnotarized. If macOS blocks it, [verify the download](#verify-downloads) and review [Apple’s guidance](https://support.apple.com/en-us/102445). Only if you trust the app, use **System Settings → Privacy & Security → Open Anyway** after the launch attempt.
 
@@ -37,15 +37,18 @@ QuickDrop remembers verified devices. Each batch still needs approval. The limit
 
 ![Android, Mac and iPhone showing the QuickDrop interface](media/devices.png)
 
-*The illustrated demo uses a physical Android phone, an iPhone simulator and native Mac panels with sample transfer data.*
+*The illustrated demo shows file sharing and Clipboard Sync using a physical Android phone, an iPhone simulator and native Mac panels with sample data.*
 
 ## Sync your clipboard
 
 Requires QuickDrop 1.1.0 or later on both devices.
 
 1. Pair a Mac with an iPhone or Android phone. On both devices, open **Options → Paired devices** and turn on **Clipboard Sync** for the other device. A phone syncs with one Mac at a time.
-2. Leave QuickDrop running on the Mac. Copy text or an image on either device, then open QuickDrop on the phone while both devices are on the same network.
-3. Paste on the other device. If you copy several items before opening the phone app, QuickDrop syncs the latest item if it’s text or an image. It replaces the destination clipboard automatically.
+2. Leave QuickDrop running in the Mac menu bar. Copy text or an image on either device while both are on the same network.
+3. On Android, tap **Sync clipboard** in the QuickDrop notification or Quick Settings. A small window briefly takes focus, syncs once and closes. You can also open QuickDrop on Android or iPhone to sync.
+4. Paste on the other device. If you copy several items before opening the phone app, QuickDrop syncs the latest item if it’s text or an image. It replaces the destination clipboard automatically.
+
+To add the Android shortcut, edit Quick Settings and drag **Sync clipboard** into your active tiles. The notification action requires notifications and sharing to be enabled. Both shortcuts use the Mac selected in **Paired devices**. If both devices have a new supported copy, the phone’s copy wins. You don’t need to open the Mac menu.
 
 QuickDrop keeps no clipboard history. Copies made before enabling sync are skipped. Clipboard images may be resized to fit 2,048 pixels per side, and the encoded text or image must fit within 2 MiB. iPhone may ask for permission to read text or images copied in another app. Android needs QuickDrop to have focus. Pause sharing or turn off **Clipboard Sync** on either device to stop it.
 
@@ -70,10 +73,10 @@ QuickDrop keeps no clipboard history. Copies made before enabling sync are skipp
 <details>
 <summary>Compare the APK or ZIP with the published SHA-256 checksum</summary>
 
-Save [SHA256SUMS](https://github.com/aCash9/QuickDrop/releases/download/v1.0.0/SHA256SUMS) alongside your download. In Terminal on a Mac, open that folder and run the command for the file you downloaded.
+Save [SHA256SUMS](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/SHA256SUMS) alongside your download. In Terminal on a Mac, open that folder and run the command for the file you downloaded.
 
 ```sh
-shasum -a 256 QuickDrop-1.0.0.apk
+shasum -a 256 QuickDrop-1.1.0.apk
 shasum -a 256 QuickDrop-Community.zip
 ```
 
@@ -92,7 +95,7 @@ QuickDrop for iPhone is available as source only. You need a Mac, Xcode, an Appl
 2. Clone the whole repository. The iPhone target also compiles files in the Mac folder.
 
    ```sh
-   git clone --branch v1.0.0 https://github.com/aCash9/QuickDrop.git
+   git clone --branch v1.1.0 https://github.com/aCash9/QuickDrop.git
    cd QuickDrop
    open apps/ios/QuickDrop.xcodeproj
    ```
@@ -111,11 +114,11 @@ Use a physical iPhone alongside the Mac receiver. Simulator shares the Mac’s n
 The Android app uses Kotlin and Jetpack Compose. The iPhone and Mac apps use SwiftUI and share transfer and pairing code in [apps/macos/QuickDrop](apps/macos/QuickDrop). The [protocol fixtures](protocol/fixtures) cover shared behavior. Clone the full repository to build the published version.
 
 ```sh
-git clone --branch v1.0.0 https://github.com/aCash9/QuickDrop.git
+git clone --branch v1.1.0 https://github.com/aCash9/QuickDrop.git
 cd QuickDrop
 ```
 
-For development, omit `--branch v1.0.0` to use the default branch. See the [contributor guide](AGENTS.md) before changing shared code.
+For development, omit `--branch v1.1.0` to use the default branch. See the [contributor guide](AGENTS.md) before changing shared code.
 
 <details>
 <summary>Android developer build</summary>

@@ -13,6 +13,14 @@ object BaselineRegression {
     private var passed = 0
 
     @JvmStatic fun main(args: Array<String>) {
+        test("clipboard shortcuts send new phone copies and poll for Mac copies without echoing them") {
+            check(shouldSendClipboard(11, 10, received = false))
+            check(!shouldSendClipboard(11, 11, received = false))
+            check(!shouldSendClipboard(12, 11, received = true))
+            check(clipboardResult(sent = true, received = false) == ClipboardResult.SENT)
+            check(clipboardResult(sent = false, received = true) == ClipboardResult.RECEIVED)
+            check(clipboardResult(sent = false, received = false) == ClipboardResult.UNCHANGED)
+        }
         test("nearby hints use the local socket address and cannot redirect the phone") {
             val fields = mapOf("name" to TrustWire.name("Studio Mac"), "id" to "a".repeat(64),
                 "proof" to TrustWire.encode(ByteArray(71)))

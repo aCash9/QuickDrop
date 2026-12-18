@@ -9,6 +9,16 @@
         <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />
         <service android:name=".SendService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <service android:name=".ReceiveService" android:exported="false" android:foregroundServiceType="connectedDevice" />
+        <activity android:name=".ClipboardActivity" android:exported="false"
+            android:excludeFromRecents="true" android:taskAffinity="" android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Material.Dialog.NoActionBar" />
+        <service android:name=".ClipboardTileService" android:exported="true"
+            android:label="@string/sync_clipboard" android:icon="@drawable/ic_clipboard_sync"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.clipboard"

@@ -392,12 +392,7 @@ class MainActivity : ComponentActivity() {
                 val direct = hints.values.map { it.first }
                 val advertised = devices + direct + listOfNotNull(linkedMac)
                 val remembered = remember(verifiedDevices, discoveryAttempt, browsing, devices, linkedMac) {
-                    verifiedDevices.mapNotNull { peer ->
-                        val (pin, host) = verifiedStore.lastAddress(peer.deviceId) ?: return@mapNotNull null
-                        if (!isLocalAddress(host)) return@mapNotNull null
-                        NearbyMacs.Mac(peer.localAlias.ifEmpty { peer.verifiedName },
-                            URI("https", null, host, 8765, null, null, null), pin)
-                    }
+                    verifiedDevices.mapNotNull { verifiedStore.rememberedMac(it) }
                 }
                 val candidates = (advertised + remembered).distinctBy { it.fingerprint to it.endpoint }
                 var pairedNames by remember { mutableStateOf(emptyMap<String, String>()) }
@@ -425,12 +420,7 @@ class MainActivity : ComponentActivity() {
                                     val known = mac.fingerprint in pairedPins
                                     fun probe() = runCatching {
                                         if (known || mac in direct) {
-                                            val connection = upload.connect(mac.endpoint.resolve("/v2/capabilities"), mac.fingerprint)
-                                            try {
-                                                connection.connectTimeout = 1500
-                                                connection.readTimeout = 1500
-                                                connection.responseCode == 200
-                                            } finally { upload.disconnect(connection) }
+                                            upload.probeMac(mac)
                                         } else if (mac in advertised) {
                                             Socket().use { it.connect(InetSocketAddress(mac.endpoint.host, mac.endpoint.port), 850) }
                                             true

@@ -18,6 +18,20 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 
+internal enum class ClipboardResult(val message: String) {
+    SENT("Copied to Mac"), RECEIVED("Copied from Mac"), UNCHANGED("Nothing new to sync"),
+    UNSUPPORTED("Copy text or a smaller image and try again."),
+}
+
+internal fun shouldSendClipboard(timestamp: Long, previous: Long, received: Boolean) =
+    timestamp != previous && !received
+
+internal fun clipboardResult(sent: Boolean, received: Boolean) = when {
+    received -> ClipboardResult.RECEIVED
+    sent -> ClipboardResult.SENT
+    else -> ClipboardResult.UNCHANGED
+}
+
 internal class ClipboardSync(private val context: Context) {
     private val board = context.getSystemService(ClipboardManager::class.java)
     private val prefs = context.getSharedPreferences("clipboard-sync", Context.MODE_PRIVATE)
@@ -30,7 +44,8 @@ internal class ClipboardSync(private val context: Context) {
 
     private fun timestamp(): Long = board.primaryClipDescription?.timestamp ?: 0L
 
-    suspend fun run(mac: NearbyMacs.Mac, selected: String, peers: VerifiedPeers, focused: () -> Boolean) {
+    suspend fun run(mac: NearbyMacs.Mac, selected: String, peers: VerifiedPeers,
+                    once: Boolean = false, focused: () -> Boolean): ClipboardResult? {
         val upload = FileUpload(resolver)
         while (peer == selected) {
             var sessionId: String? = null
@@ -52,10 +67,10 @@ internal class ClipboardSync(private val context: Context) {
                         continue
                     }
                     val count = timestamp()
-                    val changed = count != prefs.getLong("timestamp", 0)
-                    val clip = if (changed && board.primaryClipDescription?.extras?.getBoolean(MARKER) != true) {
-                        board.primaryClip
-                    } else null
+                    val previous = prefs.getLong("timestamp", 0)
+                    val changed = count != previous
+                    val received = changed && board.primaryClipDescription?.extras?.getBoolean(MARKER) == true
+                    val clip = if (shouldSendClipboard(count, previous, received)) board.primaryClip else null
                     val outgoing = withContext(Dispatchers.IO) { clip?.let(::read) }
                     if (!focused() || timestamp() != count || peer != selected) continue
                     if (changed && outgoing == null) prefs.edit().putLong("timestamp", count).apply()
@@ -69,17 +84,23 @@ internal class ClipboardSync(private val context: Context) {
                         peers.active(session.sessionId, android.os.SystemClock.elapsedRealtime()) != null) {
                         if (incoming != null) publish(incoming)
                         prefs.edit().putLong("timestamp", timestamp()).putString("cursor", cursor).apply()
+                    } else if (once) return null
+                    if (once) {
+                        if (clip != null && outgoing == null && incoming == null) return ClipboardResult.UNSUPPORTED
+                        return clipboardResult(outgoing != null, incoming != null)
                     }
                     delay(1200)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                if (once) return null
                 delay(5000)
             } finally {
                 sessionId?.let(peers::deactivate)
             }
         }
+        return null
     }
 
     private fun exchange(upload: FileUpload, mac: NearbyMacs.Mac, identity: SigningIdentity,
