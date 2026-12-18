@@ -131,18 +131,20 @@ import Security
         records.onForget = { handshake.forget($0) }
         let pin = String(repeating: "a", count: 64)
         var confirmations = 0
-        func hello(_ mode: String, confirmed: Bool = true) throws -> (Data, [String: Any]) {
+        func hello(_ mode: String, confirmed: Bool = true, knownOnly: Bool = false) throws -> (Data, [String: Any]) {
             let request = try TrustWire.canonical([
                 "senderKey": TrustWire.encode(senderIdentity.publicKey),
                 "senderName": TrustWire.encode(Data("Phone".utf8)),
                 "senderNonce": try TrustWire.random(), "senderVerification": mode])
-            let challenge = try handshake.hello(request, tlsPin: pin, receiverName: "Mac") { _, _, reply in
+            let challenge = try handshake.hello(request, tlsPin: pin, receiverName: "Mac", knownOnly: knownOnly) { _, _, reply in
                 confirmations += 1
                 reply(confirmed)
             }
             let transcript = try TrustWire.open(challenge, operation: "challenge", key: receiverIdentity.publicKey)
             return (transcript, try TrustWire.parse(transcript, keys: TrustWire.transcriptKeys))
         }
+        assert((try? hello("known", knownOnly: true)) == nil, "clipboard hello never initiates pairing")
+        assert(confirmations == 0)
         let (first, fields) = try hello("compare")
         assert(fields["receiverVerification"] as? String == "compare")
         assert((try? hello("compare")) == nil, "duplicate pending hello rejected")
@@ -160,6 +162,22 @@ import Security
         let secondProof = try TrustWire.envelope("authenticate", payload: second, signer: senderIdentity)
         _ = try handshake.authenticate(secondProof)
         assert(confirmations == 1, "known peers skip comparison")
+        assert((try? handshake.withClipboardSession(firstSession, sequence: 1) { true }) == nil)
+        let revision = records.revision
+        let (clipboard, clipboardFields) = try hello("known", knownOnly: true)
+        _ = try handshake.authenticate(TrustWire.envelope("authenticate", payload: clipboard, signer: senderIdentity))
+        let clipboardSession = clipboardFields["sessionId"] as! String
+        assert(records.revision == revision, "clipboard auth does not change saved trust")
+        let firstPoll = try handshake.withClipboardSession(clipboardSession, sequence: 1) { true }
+        assert(firstPoll)
+        assert((try? handshake.withClipboardSession(clipboardSession, sequence: 1) { true }) == nil, "clipboard replay rejected")
+        let nextPoll = try handshake.withClipboardSession(clipboardSession, sequence: 2) { true }
+        assert(nextPoll)
+        let (renewed, renewedFields) = try hello("known", knownOnly: true)
+        _ = try handshake.authenticate(TrustWire.envelope("authenticate", payload: renewed, signer: senderIdentity))
+        let renewedSession = renewedFields["sessionId"] as! String
+        assert(handshake.session(clipboardSession) == nil, "clipboard reconnect invalidates the old session")
+        assert(handshake.session(firstSession) != nil, "clipboard reconnect preserves file sessions")
         let (superseded, _) = try hello("known")
         let supersededProof = try TrustWire.envelope("authenticate", payload: superseded, signer: senderIdentity)
         let (retry, retryFields) = try hello("compare")
@@ -175,6 +193,7 @@ import Security
         records.forget([senderIdentity.deviceId])
         assert((try? handshake.authenticate(thirdProof)) == nil, "forget cancels pending")
         assert(!handshake.isAuthenticated(sessionId: firstSession, peerKey: senderIdentity.publicKey), "forget revokes active session")
+        assert((try? handshake.withClipboardSession(renewedSession, sequence: 1) { true }) == nil, "forget revokes clipboard access")
         let (fourth, _) = try hello("compare")
         let fourthProof = try TrustWire.envelope("authenticate", payload: fourth, signer: senderIdentity)
         now += 61

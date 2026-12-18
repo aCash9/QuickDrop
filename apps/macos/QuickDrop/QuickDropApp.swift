@@ -38,7 +38,7 @@ private struct QuickDropPanel: View {
                         .foregroundStyle(.primary)
                     Text("QuickDrop").font(.system(size: 16, weight: .semibold))
                     Spacer()
-                    if atHome && !phones.phones.isEmpty {
+                    if atHome && (!phones.phones.isEmpty || !model.trustedDevices.isEmpty) {
                         Button { page = .options } label: {
                             Image(systemName: "ellipsis").frame(width: 32, height: 32)
                                 .background(.primary.opacity(0.07), in: Circle())
@@ -372,9 +372,14 @@ private struct QuickDropPanel: View {
             } else {
                 title("Paired devices")
                 ForEach(model.trustedDevices) { device in
-                    HStack {
-                        hero(device.displayName)
-                        Button("Forget") { forgetting = device }.buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            hero(device.displayName)
+                            Button("Forget") { forgetting = device }.buttonStyle(.plain)
+                        }
+                        Toggle("Clipboard Sync", isOn: Binding(
+                            get: { model.clipboardPeers.contains(device.id) },
+                            set: { model.setClipboard($0, for: device.id) }))
                     }
                 }
                 primary("Done") { page = .home }

@@ -18,11 +18,13 @@ internal class TrustHandshakeClient(
 
     fun verify(
         endpoint: URI, tlsPin: String,
+        knownOnly: Boolean = false,
         compare: (String, String, String, Boolean) -> CompletableFuture<Boolean>,
     ): VerifiedPeer {
         require(tlsPin.matches(Regex("[a-f0-9]{64}")))
         val trustRevision = peers.revision()
         var expected = peers.knownAt(tlsPin)
+        require(!knownOnly || expected != null)
         var identityChanged = false
         repeat(2) { attempt ->
             val hello = TrustWire.json(mapOf(
@@ -32,7 +34,7 @@ internal class TrustHandshakeClient(
                 "senderVerification" to if (expected != null && attempt == 0) "known" else "compare",
             ))
             val started = now()
-            val (transcript, challengeSignature) = TrustWire.openEnvelope(post(endpoint, tlsPin, "hello", hello))
+            val (transcript, challengeSignature) = TrustWire.openEnvelope(post(endpoint, tlsPin, if (knownOnly) "clipboard-hello" else "hello", hello))
             val fields = TrustWire.transcript(transcript)
             val receiverPoint = TrustWire.decode(fields.getValue("receiverKey"))
             TrustWire.publicKey(receiverPoint)
@@ -50,7 +52,9 @@ internal class TrustHandshakeClient(
             require(TrustWire.verify(receiverPoint, "challenge", transcript, challengeSignature))
             val receiverMode = fields.getValue("receiverVerification")
             require(receiverMode == "known" || receiverMode == "compare")
+            require(!knownOnly || receiverMode == "known")
             if (expected != null && !expected.publicKey.contentEquals(receiverPoint)) {
+                require(!knownOnly) { "The device identity changed." }
                 if (attempt == 0) {
                     identityChanged = true
                     expected = null
@@ -80,8 +84,10 @@ internal class TrustHandshakeClient(
             require(TrustWire.verify(receiverPoint, "authenticated", authenticated, signature))
             val peer = VerifiedPeer(receiverId, receiverPoint, receiverName,
                 localRecord?.localAlias.orEmpty(), System.currentTimeMillis())
-            peers.rememberIfRevision(peer, trustRevision)
-            peers.bindRoute(tlsPin, receiverId)
+            if (!knownOnly) {
+                peers.rememberIfRevision(peer, trustRevision)
+                peers.bindRoute(tlsPin, receiverId)
+            }
             session = AuthenticatedTrustSession(fields.getValue("sessionId"), receiverId,
                 tlsPin, started + 900_000, trustRevision)
             peers.activate(session!!)
@@ -101,12 +107,13 @@ internal class TrustClient(
     fun verify(endpoint: URI, tlsPin: String,
         compare: (String, String, String, Boolean) -> CompletableFuture<Boolean>): VerifiedPeer =
         TrustHandshakeClient(identity, peers, Build.MODEL, android.os.SystemClock::elapsedRealtime,
-            ::post).verify(endpoint, tlsPin, compare)
+            ::post).verify(endpoint, tlsPin, compare = compare)
 
     fun authenticate(endpoint: URI, tlsPin: String,
+        knownOnly: Boolean = false,
         compare: (String, String, String, Boolean) -> CompletableFuture<Boolean>): Pair<VerifiedPeer, AuthenticatedTrustSession> {
         val client = TrustHandshakeClient(identity, peers, Build.MODEL, android.os.SystemClock::elapsedRealtime, ::post)
-        val peer = client.verify(endpoint, tlsPin, compare)
+        val peer = client.verify(endpoint, tlsPin, knownOnly, compare)
         return peer to requireNotNull(client.session)
     }
 
@@ -119,7 +126,7 @@ internal class TrustClient(
             connection.setFixedLengthStreamingMode(body.size)
             connection.setRequestProperty("Content-Type", "application/json")
             connection.setRequestProperty("Accept-Encoding", "identity")
-            connection.readTimeout = 70_000
+            connection.readTimeout = if (operation == "clipboard-hello") 5000 else 70_000
             connection.outputStream.use { it.write(body) }
             if (connection.responseCode != 200) throw IOException("Verification failed (HTTP ${connection.responseCode}).")
             if (connection.getHeaderField("Transfer-Encoding") != null ||

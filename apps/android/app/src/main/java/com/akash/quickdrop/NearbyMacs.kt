@@ -143,3 +143,21 @@ internal fun nearbyMac(host: String, body: ByteArray): NearbyMacs.Mac? = runCatc
     NearbyMacs.Mac(TrustWire.decodedName(TransferWire.text(data, "name")),
         URI("https", null, host, 8765, null, null, null), pin, proof)
 }.getOrNull()
+
+internal fun VerifiedPeers.rememberedMac(peer: VerifiedPeer): NearbyMacs.Mac? {
+    val (pin, host) = lastAddress(peer.deviceId) ?: return null
+    if (!isLocalAddress(host)) return null
+    return NearbyMacs.Mac(peer.localAlias.ifEmpty { peer.verifiedName },
+        URI("https", null, host, 8765, null, null, null), pin)
+}
+
+internal fun FileUpload.probeMac(mac: NearbyMacs.Mac): Boolean {
+    val connection = connect(mac.endpoint.resolve("/v2/capabilities"), mac.fingerprint)
+    return try {
+        connection.connectTimeout = 1500
+        connection.readTimeout = 1500
+        connection.responseCode == 200
+    } finally {
+        disconnect(connection)
+    }
+}

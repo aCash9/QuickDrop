@@ -26,6 +26,8 @@ internal fun SharingOptions(
     available: Boolean,
     canToggle: Boolean,
     peers: List<VerifiedPeer>,
+    clipboardPeer: String?,
+    onClipboard: (String?) -> Unit,
     legacy: List<NearbyMacs.Mac>,
     onToggle: () -> Unit,
     onLegacy: (NearbyMacs.Mac) -> Unit,
@@ -81,6 +83,12 @@ internal fun SharingOptions(
                         devices -> peers.forEachIndexed { index, peer ->
                             if (index > 0) RowDivider()
                             PeerRow(peer) { selectedId = peer.deviceId }
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("Clipboard Sync", Modifier.weight(1f))
+                                Switch(checked = clipboardPeer == peer.deviceId,
+                                    onCheckedChange = { onClipboard(if (it) peer.deviceId else null) })
+                            }
                         }
                         else -> {
                             OptionRow(if (available) OptionIcon.Pause else OptionIcon.Resume,

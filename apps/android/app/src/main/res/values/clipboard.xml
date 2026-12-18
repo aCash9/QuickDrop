@@ -1,0 +1,4 @@
+<resources>
+    <string name="sync_clipboard">Sync clipboard</string>
+    <string name="syncing_clipboard">Syncing clipboard…</string>
+</resources>

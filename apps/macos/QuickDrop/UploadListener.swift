@@ -13,6 +13,9 @@ final class UploadListener {
     private var grant: (token: String, remaining: Int, expires: DispatchTime)?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var manifests: ManifestReceiver?
+    #if os(macOS)
+    var exchangeClipboard: (@MainActor (MacTrustHandshake.Session, [String: Any]) throws -> Data)?
+    #endif
     var receiveIssue: ((String, String) -> Void)?
     var presentManifest: ((IncomingConsent) -> Void)?
     private var stopped = false
@@ -127,8 +130,15 @@ final class UploadListener {
             let v2Authenticate = lines.first == "POST /v2/authenticate HTTP/1.1"
             let operation = lines.first?.split(separator: " ").dropFirst().first.map(String.init) ?? ""
             let v2Transfer = ["/v2/offers", "/v2/files", "/v2/receipts", "/v2/cancel"].contains(operation) && lines.first == "POST \(operation) HTTP/1.1"
+            #if os(macOS)
+            let clipboardHello = lines.first == "POST /v2/clipboard-hello HTTP/1.1"
+            let clipboard = lines.first == "POST /v2/clipboard HTTP/1.1"
+            #else
+            let clipboardHello = false
+            let clipboard = false
+            #endif
             let capabilities = lines.first == "GET /v2/capabilities HTTP/1.1"
-            guard capabilities || v2Transfer || offer || lines.first == "POST /v1/files HTTP/1.1" || v2Hello || v2Authenticate else {
+            guard capabilities || clipboard || clipboardHello || v2Transfer || offer || lines.first == "POST /v1/files HTTP/1.1" || v2Hello || v2Authenticate else {
                 throw Failure.request
             }
             var fields: [String: String] = [:]
@@ -139,6 +149,34 @@ final class UploadListener {
                 guard fields[key] == nil else { throw Failure.request }
                 fields[key] = parts[1].trimmingCharacters(in: .whitespaces)
             }
+            #if os(macOS)
+            if clipboard {
+                guard let manifests, let exchangeClipboard, fields["transfer-encoding"] == nil,
+                      fields["expect"] == nil, fields["authorization"] == nil,
+                      fields["content-type"] == "application/json",
+                      let length = fields["content-length"].flatMap(Int.init), (1...4_194_304).contains(length)
+                else { throw Failure.request }
+                var body = Data(buffered.suffix(from: boundary.upperBound))
+                guard body.count <= length else { throw Failure.request }
+                let clipboardDeadline = DispatchTime.now() + .seconds(5)
+                while body.count < length {
+                    body.append(try read(connection, maximum: min(65536, length - body.count), deadline: clipboardDeadline))
+                }
+                guard let (session, payload) = try? manifests.session(body, operation: "clipboard") else {
+                    reply(connection, status: "403 Forbidden", body: Data())
+                    return
+                }
+                Task { @MainActor in
+                    do {
+                        let result = try exchangeClipboard(session, payload)
+                        self.reply(connection, status: "200 OK", body: result)
+                    } catch {
+                        self.reply(connection, status: "403 Forbidden", body: Data())
+                    }
+                }
+                return
+            }
+            #endif
             if capabilities {
                 guard manifests != nil else { response = "426 Upgrade Required"; throw Failure.request }
                 response = "200 OK"
@@ -206,7 +244,7 @@ final class UploadListener {
                 }
                 throw Failure.request
             }
-            if v2Hello || v2Authenticate {
+            if v2Hello || clipboardHello || v2Authenticate {
                 guard let trustHandshake, fields["transfer-encoding"] == nil,
                       fields["authorization"] == nil,
                       let length = fields["content-length"].flatMap(Int.init),
@@ -217,9 +255,9 @@ final class UploadListener {
                     body.append(try read(connection, maximum: min(65536, length - body.count), deadline: deadline))
                 }
                 do {
-                    if v2Hello {
+                    if v2Hello || clipboardHello {
                         responseBody = try trustHandshake.hello(body, tlsPin: fingerprint,
-                            receiverName: Host.current().localizedName ?? "Mac") { name, code, reply in
+                            receiverName: Host.current().localizedName ?? "Mac", knownOnly: clipboardHello) { name, code, reply in
                             DispatchQueue.main.async { confirmPairing(name, code, reply) }
                         }
                     } else {

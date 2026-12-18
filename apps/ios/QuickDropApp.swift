@@ -74,10 +74,95 @@ private struct MediaFile: Transferable {
     }
 }
 
+@MainActor
+private final class PhoneClipboard: ObservableObject {
+    @Published private(set) var peer = UserDefaults.standard.string(forKey: "clipboardMac")
+    private let defaults = UserDefaults.standard
+    private let receivedType = "com.akash.quickdrop.received-clipboard"
+
+    func select(_ id: String?) {
+        defaults.set(id, forKey: "clipboardMac")
+        defaults.set(UIPasteboard.general.changeCount, forKey: "clipboardCount")
+        defaults.removeObject(forKey: "clipboardCursor")
+        peer = id
+    }
+
+    func sync(_ route: NearbyPhones.Phone, peerID: String, identity: MacSigningIdentity, store: MacTrustStore) async {
+        let board = UIPasteboard.general
+        while !Task.isCancelled && peer == peerID {
+            let client = PhoneUpload(endpoint: route.endpoint, pin: route.fingerprint)
+            defer { client.close() }
+            do {
+                let revision = store.revision
+                _ = try await client.pair(identity: identity, store: store, peerName: route.id, knownOnly: true) { _, _ in false }
+                guard let key = client.authenticated?.receiverKey,
+                      MacSigningIdentity.deviceId(for: key) == peerID else { return }
+                var sequence = 0
+                while !Task.isCancelled && peer == peerID && store.revision == revision {
+                    let count = board.changeCount
+                    let changed = count != defaults.integer(forKey: "clipboardCount")
+                    let outgoing = changed ? read(board) : nil
+                    if changed && outgoing == nil { defaults.set(count, forKey: "clipboardCount") }
+                    try Task.checkCancellation()
+                    sequence += 1
+                    let (cursor, incoming) = try await client.syncClipboard(identity: identity,
+                        cursor: defaults.string(forKey: "clipboardCursor") ?? "", sequence: sequence, item: outgoing)
+                    try Task.checkCancellation()
+                    guard peer == peerID, store.revision == revision else { return }
+                    if UIApplication.shared.applicationState == .active && board.changeCount == count {
+                        if let incoming {
+                            let type: String
+                            if incoming.kind == "text" { type = "public.utf8-plain-text" }
+                            else { type = incoming.bytes.starts(with: [137, 80, 78, 71]) ? "public.png" : "public.jpeg" }
+                            board.setItems([[type: incoming.bytes, receivedType: Data([1])]], options: [.localOnly: true])
+                        }
+                        if peer == peerID && store.revision == revision {
+                            defaults.set(incoming == nil ? count : board.changeCount, forKey: "clipboardCount")
+                            defaults.set(cursor, forKey: "clipboardCursor")
+                        }
+                    }
+                    try await Task.sleep(for: .milliseconds(1200))
+                }
+            } catch {
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    private func read(_ board: UIPasteboard) -> ClipboardItem? {
+        guard !board.contains(pasteboardTypes: [receivedType]) else { return nil }
+        if board.hasImages, let image = board.image {
+            return (image.pngData() ?? image.jpegData(compressionQuality: 0.8)).flatMap(ClipboardItem.image)
+        }
+        if board.hasStrings, let text = board.string {
+            return try? ClipboardItem(kind: "text", bytes: Data(text.utf8))
+        }
+        if board.hasURLs, let url = board.url {
+            return try? ClipboardItem(kind: "text", bytes: Data(url.absoluteString.utf8))
+        }
+        return nil
+    }
+}
+
 private struct Home: View {
     @ObservedObject var model: ReceivePanel
     @ObservedObject var phones: NearbyPhones
     @StateObject private var macs = NearbyPhones()
+    @StateObject private var clipboard = PhoneClipboard()
+
+    private var clipboardRoute: NearbyPhones.Phone? {
+        guard phase == .active, model.receiver != nil, let selected = clipboard.peer else { return nil }
+        return (macs.phones + [scanned].compactMap { $0 }).first { route in
+            if let key = model.trustStore.key(forTLSPin: route.fingerprint) {
+                return MacSigningIdentity.deviceId(for: key) == selected
+            }
+            guard let proof = route.proof.flatMap({ try? TrustWire.decode($0) }),
+                  let device = model.trustedDevices.first(where: { $0.id == selected }) else { return false }
+            return MacSigningIdentity.verify(proof, operation: "route", payload: Data(route.fingerprint.utf8),
+                                            publicKey: device.publicKey)
+        }
+    }
+
     @Environment(\.scenePhase) private var phase
     @State private var options = false
     @State private var forgetting: TrustedDevice?
@@ -172,7 +257,17 @@ private struct Home: View {
         }
         .onChange(of: model.receiver?.fingerprint) { syncBrowser() }
         .onChange(of: peers) { model.recognize(peers) }
-        .onChange(of: model.trustedDevices) { model.recognize(peers) }
+        .onChange(of: model.trustedDevices) {
+            model.recognize(peers)
+            if let selected = clipboard.peer, !model.trustedDevices.contains(where: { $0.id == selected }) {
+                clipboard.select(nil)
+            }
+        }
+        .task(id: clipboardRoute) {
+            guard let route = clipboardRoute, let id = clipboard.peer, let identity = model.signingIdentity else { return }
+            model.recognize([route])
+            await clipboard.sync(route, peerID: id, identity: identity, store: model.trustStore)
+        }
         .onChange(of: model.sending) { if !model.sending { clearFiles() } }
         .onChange(of: model.incoming.first?.id) { options = false; scanning = false }
         .onChange(of: model.comparisons.first?.id) { options = false; scanning = false }
@@ -435,10 +530,14 @@ private struct Home: View {
                 .tint(Color(uiColor: .systemGreen))
                 NavigationLink {
                     List(model.trustedDevices) { peer in
-                        HStack {
-                            Text(peer.displayName)
-                            Spacer()
-                            Button("Forget", role: .destructive) { forgetting = peer }
+                        VStack(alignment: .leading) {
+                            HStack {
+                                Text(peer.displayName)
+                                Spacer()
+                                Button("Forget", role: .destructive) { forgetting = peer }
+                            }
+                            Toggle("Clipboard Sync", isOn: Binding(get: { clipboard.peer == peer.id },
+                                set: { clipboard.select($0 ? peer.id : nil) }))
                         }
                     }
                     .overlay { if model.trustedDevices.isEmpty { ContentUnavailableView("No paired devices", systemImage: "iphone") } }
