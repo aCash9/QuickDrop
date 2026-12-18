@@ -1,5 +1,7 @@
 # QuickDrop
 
+[![License GPLv3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 **Love your Mac? Prefer Android?** Send a screenshot from your phone straight to your Mac’s Downloads folder, or send a PDF back from the menu bar. You can also [sync copied text and images](#sync-your-clipboard) between your phone and Mac. QuickDrop works over local Wi-Fi without an account or cloud relay.
 
 [**Download Android APK**](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-1.1.0.apk) · [**Download Mac ZIP**](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-Community.zip) · [**Set up iPhone**](#iphone) · [Watch the 23-second demo](media/QuickDrop.mp4)
@@ -180,3 +182,11 @@ sh apps/macos/Tests/run-lifecycle.sh
 These checks cover protocol fixtures and local app behavior. Verify discovery, pairing and transfers on real devices before releasing.
 
 </details>
+
+## License
+
+Copyright © 2026 Akash Srivastava.
+
+QuickDrop is licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`). You may use, modify and distribute QuickDrop under those terms. QuickDrop comes without warranty.
+
+Third-party components retain their own licenses. The Android app uses Google Code Scanner under the [ML Kit Terms of Service](https://developers.google.com/ml-kit/terms).
