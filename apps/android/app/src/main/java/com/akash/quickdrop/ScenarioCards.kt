@@ -86,14 +86,14 @@ internal fun CodeBlock(code: String) {
 }
 
 @Composable
-internal fun ComparisonCard(name: String, code: String, changed: Boolean, decide: (Boolean) -> Unit) {
+internal fun ComparisonCard(name: String, code: String, changed: Boolean, isPhone: Boolean, decide: (Boolean) -> Unit) {
     var warning by remember(code) { mutableStateOf(changed) }
     BackHandler { decide(false) }
     if (warning) {
         MessageCard("Device identity changed", "Only continue if you expected this change. Compare a fresh code with $name.",
             "Compare again", { warning = false }, "Back") { decide(false) }
     } else DeviceCard {
-        DeviceHeading(name, "Verify this device")
+        DeviceHeading(name, "Verify this device", isPhone)
         ScreenTitle("Do the codes match?")
         Hint("Compare every group on both screens.")
         CodeBlock(code)
@@ -103,7 +103,7 @@ internal fun ComparisonCard(name: String, code: String, changed: Boolean, decide
 }
 
 @Composable
-internal fun RequestCard(request: ReceiveService.Offer, decide: (Boolean) -> Unit) {
+internal fun RequestCard(request: ReceiveService.Offer, isPhone: Boolean, decide: (Boolean) -> Unit) {
     val context = LocalContext.current
     val offer = request.manifest
     var inspect by remember(request) { mutableStateOf(false) }
@@ -117,7 +117,7 @@ internal fun RequestCard(request: ReceiveService.Offer, decide: (Boolean) -> Uni
                 CodeBlock(it)
             }
         } else {
-            DeviceHeading(request.sender, null)
+            DeviceHeading(request.sender, null, isPhone)
             val single = offer.manifest.files.singleOrNull()
             val photo = single?.displayName?.substringAfterLast('.')?.lowercase() in listOf("jpg", "jpeg", "png", "webp", "heic")
             ScreenTitle(when {
@@ -161,9 +161,9 @@ internal fun FileRow(name: String, size: String) {
 }
 
 @Composable
-internal fun TransferBody(peer: String, bytes: Long, total: Long, summary: String, incoming: Boolean, stop: () -> Unit) {
+internal fun TransferBody(peer: String, bytes: Long, total: Long, summary: String, incoming: Boolean, isPhone: Boolean, stop: () -> Unit) {
     val context = LocalContext.current
-    TransferRoute(incoming)
+    TransferRoute(incoming, isPhone)
     if (total > 0 && bytes >= total) {
         ScreenTitle(if (incoming) "Checking files…" else "Confirming delivery…")
         Hint("Waiting for the save to finish.")
@@ -212,6 +212,8 @@ internal fun ResultCard(current: OutgoingTransfer, onDone: () -> Unit, onReview:
         current.message.contains("HTTP 409") || current.message.contains("HTTP 429") ->
             MessageCard("Device busy", "${current.destination} is handling another request. Try again shortly.", "Review files", onReview, "Back", onDone)
         current.message.contains("HTTP 403") -> MessageCard("Declined or timed out", "No files were transferred.", "Done", onDone)
+        current.message.contains("10 GiB") || current.message.contains("10,000 files") ->
+            MessageCard("Selection too large", current.message, "Choose files", onChoose, "Back", onDone)
         current.message.contains("1 GiB") -> MessageCard("File too large", "Choose files of 1 GiB or smaller.", "Choose files", onChoose, "Back", onDone)
         else -> MessageCard("Transfer interrupted", "Check Downloads before starting a new transfer. Files may have been saved.", "Done", onDone)
     }

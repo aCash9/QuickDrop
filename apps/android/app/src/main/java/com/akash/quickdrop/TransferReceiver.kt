@@ -166,10 +166,11 @@ internal class TransferReceiver(
             request.decision.complete(false)
         }
     }
-    data class Progress(val grantId: String, val sender: String, val bytes: Long, val total: Long, val stop: () -> Unit)
+    data class Progress(val grantId: String, val sender: String, val bytes: Long, val total: Long, val stop: () -> Unit,
+        val peerId: String, val betweenFiles: Boolean = false, val active: () -> Boolean = { true })
 
     fun file(proof: ByteArray, length: Long, input: InputStream,
-        onSaved: (String, String) -> Unit = { _, _ -> },
+        onSaved: (String, String, Int) -> Unit = { _, _, _ -> },
         progress: (Progress?) -> Unit = {}): Pair<Int, ByteArray> {
         val (raw, peer, _) = request(proof, "files")
         val m = TransferWire.obj(raw, "fileId", "grantId", "manifestHash", "sessionId", "transferId")
@@ -191,18 +192,19 @@ internal class TransferReceiver(
         receipts[file.fileId]?.let { busy.remove(key); return 200 to TransferWire.json(it) }
         var target: TransferDestination? = null
         var published = false
+        var waiting = false
         try {
             val remaining = grant.manifest.files.filter { it.fileId !in receipts }.sumOf { it.size }
-            checkSpace(remaining, grant.id)
-            target = destination(file.displayName)
-            record["staging"] = mapOf(file.fileId to target.recoveryId)
-            journal.save(key, record)
             var written = 0L
             val total = grant.manifest.total
             var lastUpdate = now()
             val stop = { synchronized(this) { grants.remove(grant.id, grant); Unit } }
-            fun report() = progress(Progress(grant.id, peer.verifiedName, total - remaining + written, total, stop))
+            fun report() = progress(Progress(grant.id, peer.verifiedName, total - remaining + written, total, stop, peer.deviceId))
             report()
+            checkSpace(remaining, grant.id)
+            target = destination(file.displayName)
+            record["staging"] = mapOf(file.fileId to target.recoveryId)
+            journal.save(key, record)
             val wrapped = object : PendingDownload {
                 override fun open() = target.open()?.let { output -> object : java.io.FilterOutputStream(output) {
                     override fun write(b: ByteArray, off: Int, len: Int) {
@@ -235,7 +237,14 @@ internal class TransferReceiver(
                 } }
             }
             saveDownload(wrapped, file.size, file.digest.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), input)
-            onSaved(file.displayName, target.recoveryId)
+            if (grant.complete) {
+                onSaved(file.displayName, target.recoveryId, receipts.size)
+            } else {
+                // Keep the batch visible after the file request has closed, even for empty files.
+                progress(Progress(grant.id, peer.verifiedName, total - remaining + written, total, stop, peer.deviceId,
+                    betweenFiles = true, active = { runCatching { valid() }.isSuccess }))
+                waiting = true
+            }
             return 201 to TransferWire.json(receipts.getValue(file.fileId))
         } finally {
             try {
@@ -243,7 +252,10 @@ internal class TransferReceiver(
                     target?.delete()
                     record["staging"] = emptyMap<String, Any>(); journal.save(key, record)
                 }
-            } finally { busy.remove(key); progress(null) }
+            } finally {
+                busy.remove(key)
+                if (!waiting) progress(null)
+            }
         }
     }
     fun receipts(bytes: ByteArray): Pair<Int, ByteArray> = synchronized(this) {

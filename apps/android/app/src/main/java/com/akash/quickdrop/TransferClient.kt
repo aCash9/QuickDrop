@@ -36,6 +36,8 @@ internal class TransferClient(private val resolver: ContentResolver, private val
             require(features.all { it is String } && features.containsAll(listOf("mutual-p256", "manifest", "receipts")))
         } finally { upload.disconnect(capabilities) }
         if (record.files.isEmpty()) {
+            require(record.sources.size <= 10_000) { "Choose up to 10,000 files." }
+            var total = 0L
             val files = record.sources.map { source ->
                 control.check()
                 val uri = Uri.parse(source)
@@ -50,6 +52,8 @@ internal class TransferClient(private val resolver: ContentResolver, private val
                         control.check()
                         val n = input.read(buffer); if (n < 0) break
                         size += n; require(size <= 1_073_741_824) { "Files must be 1 GiB or smaller." }
+                        total += n
+                        require(total <= 10_737_418_240L) { "Selection exceeds 10 GiB. Choose fewer files." }
                         hash.update(buffer, 0, n)
                     }
                 }

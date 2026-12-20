@@ -165,8 +165,11 @@ internal class VerifiedPeers(context: Context) : TrustDirectory {
         return pin to value.substringAfter('|')
     }
 
-    fun rememberAddress(pin: String, host: String) {
+    fun isPhone(id: String) = routes.getBoolean("phone-$id", false)
+
+    fun rememberAddress(pin: String, host: String, isPhone: Boolean) {
         val id = knownAt(pin)?.deviceId ?: return
+        if (isPhone && !this.isPhone(id)) routes.edit().putBoolean("phone-$id", true).apply()
         val address = "$pin|$host"
         if (routes.getString("address-$id", null) != address) {
             routes.edit().putString("address-$id", address).apply()
@@ -195,7 +198,7 @@ internal class VerifiedPeers(context: Context) : TrustDirectory {
     @Synchronized override fun forget(id: String) {
         sessions.entries.removeIf { it.value.peerId == id }
         check(prefs.edit().remove(id).putLong("revision", revision() + 1).commit())
-        val edit = routes.edit().remove("address-$id")
+        val edit = routes.edit().remove("address-$id").remove("phone-$id")
         routes.all.filterValues { it == id }.keys.forEach(edit::remove)
         check(edit.commit())
     }

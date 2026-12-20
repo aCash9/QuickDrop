@@ -16,7 +16,7 @@ private struct QuickDropPanel: View {
     @State private var reviewing: NearbyPhones.Phone?
     @State private var files: [URL] = []
     @State private var sizes: [URL: Int] = [:]
-    private enum Page { case home, options, devices, forgot, qrError, declined }
+    private enum Page { case home, devices, forgot, qrError, declined }
     @State private var page: Page = .home
     @State private var forgetting: TrustedDevice?
     @State private var inspecting: String?
@@ -38,16 +38,20 @@ private struct QuickDropPanel: View {
                         .foregroundStyle(.primary)
                     Text("QuickDrop").font(.system(size: 16, weight: .semibold))
                     Spacer()
-                    if atHome && (!phones.phones.isEmpty || !model.trustedDevices.isEmpty) {
-                        Button { page = .options } label: {
-                            Image(systemName: "ellipsis").frame(width: 32, height: 32)
-                                .background(.primary.opacity(0.07), in: Circle())
-                        }.buttonStyle(.plain).accessibilityLabel("QuickDrop options")
+                    if atHome {
+                        headerButton("Show QR code", "qrcode", showQR)
+                        headerButton("Pause sharing", "pause.fill") { model.stop() }
+                        headerButton("Paired devices", "ellipsis") { page = .devices }
+                    } else if page == .devices {
+                        headerButton("Close", "xmark") { forgetting = nil; page = .home }
+                    } else if model.availability.paused && page == .home {
+                        headerButton("Resume sharing", "play.fill") { model.start() }
+                        headerButton("Paired devices", "ellipsis") { page = .devices }
                     }
                 }
                 .contentShape(Rectangle())
                 .contextMenu {
-                    if atHome { Button("Sharing options") { page = .options } }
+                    if atHome { Button("Paired devices") { page = .devices } }
                     Button("Quit QuickDrop") { NSApp.terminate(nil) }
                 }
 
@@ -336,29 +340,15 @@ private struct QuickDropPanel: View {
         }
     }
 
-    private func option(_ name: String, _ icon: String, action: @escaping () -> Void) -> some View {
+    private func headerButton(_ label: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon).frame(width: 32, height: 32)
-                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-                Text(name).fontWeight(.semibold)
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-            }.frame(minHeight: 40).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+            Image(systemName: symbol).frame(width: 32, height: 32)
+                .background(.primary.opacity(0.07), in: Circle())
+        }.buttonStyle(.plain).help(label).accessibilityLabel(label)
     }
 
     @ViewBuilder private var optionsView: some View {
         switch page {
-        case .options:
-            option("Pause sharing", "pause") { page = .home; model.stop() }
-            Divider()
-            option("Paired devices", "shield") { page = .devices }
-            ForEach(phones.phones.filter { model.verifiedName(for: $0) == nil }) { phone in
-                Divider()
-                option("Legacy sharing… " + phone.id, "paperplane") { pendingLegacy = phone; page = .home }
-            }
-            quiet("Close") { page = .home }
         case .devices:
             if let device = forgetting {
                 message("shield", "Forget \(device.displayName)?", "Active transfers will stop. Pair again before sharing. Saved files stay in Downloads.", "Cancel") { forgetting = nil }
@@ -372,17 +362,17 @@ private struct QuickDropPanel: View {
             } else {
                 title("Paired devices")
                 ForEach(model.trustedDevices) { device in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            hero(device.displayName)
-                            Button("Forget") { forgetting = device }.buttonStyle(.plain)
-                        }
+                    VStack(alignment: .leading, spacing: 12) {
+                        DisclosureGroup {
+                            Button("Forget device…", role: .destructive) { forgetting = device }
+                                .padding(.vertical, 6)
+                        } label: { hero(device.displayName) }
+                        Divider()
                         Toggle("Clipboard Sync", isOn: Binding(
                             get: { model.clipboardPeers.contains(device.id) },
-                            set: { model.setClipboard($0, for: device.id) }))
-                    }
+                            set: { model.setClipboard($0, for: device.id) })).toggleStyle(.switch)
+                    }.padding(14).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
                 }
-                primary("Done") { page = .home }
             }
         case .forgot:
             message("checkmark", "Pairing removed", "You can pair again from Nearby devices.") { page = .home }
@@ -423,7 +413,6 @@ private struct QuickDropPanel: View {
                 }
             }.padding(12).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
         }
-        option("Show QR code", "qrcode", action: showQR)
     }
 
     private var discoveryHeader: some View {
@@ -569,16 +558,45 @@ private struct QuickDropPanel: View {
                 message("exclamationmark.circle", "File too large", "\(large.lastPathComponent) exceeds the 1 GiB limit. Choose a smaller file.", "Choose files") { choose(live) }
                 quiet("Back", leaveReview)
             } else {
-                heading(live)
-                if let thumbnail {
-                    Image(nsImage: thumbnail).resizable().scaledToFill()
-                        .frame(width: 302, height: 92).clipShape(RoundedRectangle(cornerRadius: 14))
+                let problem = TransferManifest.selectionFailure(files.map { sizes[$0] })
+                HStack {
+                    heading(live)
+                    if model.recoveryError == nil && problem == nil {
+                        primary(files.count == 1 && isPhoto(files[0].lastPathComponent) ? "Send photo" : "Send " + countLabel(files.count)) {
+                            if model.hasUnfinishedBatch { model.abandonOutgoing() }
+                            guard model.recoveryError == nil else { return }
+                            model.sendVerified(files, to: live)
+                            leaveReview()
+                        }.frame(width: 128)
+                    }
                 }
-                let total = sizes.values.reduce(Int64(0)) { $0 + Int64($1) }
-                hint(countLabel(files.count) + (sizes.count == files.count ? " · " + sizeLabel(total) : ""))
-                VStack(spacing: 6) {
-                    ForEach(files, id: \.self) { url in
+                HStack {
+                    Button("Back", action: leaveReview)
+                    Spacer()
+                    Button("Change selection") { choose(live) }
+                }.buttonStyle(.plain).padding(.vertical, 6)
+                if model.recoveryError != nil {
+                    hint("Couldn’t open the previous transfer. Reopen QuickDrop and try again.")
+                } else if let problem { hint(problem.localizedDescription) }
+                Divider()
+                Group {
+                    if files.count == 1, let url = files.first {
+                        if let thumbnail {
+                            Image(nsImage: thumbnail).resizable().scaledToFill()
+                                .frame(width: 302, height: 92).clipShape(RoundedRectangle(cornerRadius: 14))
+                        }
                         fileRow(url.lastPathComponent, sizes[url].map(Int64.init))
+                    } else {
+                        let total = sizes.values.reduce(Int64(0)) { $0 + Int64($1) }
+                        DisclosureGroup(countLabel(files.count) + (sizes.count == files.count ? " · " + sizeLabel(total) : "")) {
+                            ScrollView {
+                                LazyVStack(spacing: 8) {
+                                    ForEach(files, id: \.self) { url in
+                                        fileRow(url.lastPathComponent, sizes[url].map(Int64.init))
+                                    }
+                                }
+                            }.frame(height: min(224, CGFloat(files.count) * 62))
+                        }.id(files)
                     }
                 }.task(id: files) {
                     let selection = files
@@ -586,7 +604,7 @@ private struct QuickDropPanel: View {
                         var sizes: [URL: Int] = [:]
                         for url in selection { sizes[url] = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize }
                         var image: CGImage?
-                        if let url = selection.first, let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+                        if selection.count == 1, let url = selection.first, let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
                             let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                 kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 640]
                             image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
@@ -597,18 +615,7 @@ private struct QuickDropPanel: View {
                     sizes = result.0
                     thumbnail = result.1.map { NSImage(cgImage: $0, size: .zero) }
                 }
-                if model.recoveryError != nil {
-                    hint("Couldn’t open the previous transfer. Reopen QuickDrop and try again.")
-                } else {
-                    primary(files.count == 1 && isPhoto(files[0].lastPathComponent) ? "Send photo" : "Send " + countLabel(files.count)) {
-                        if model.hasUnfinishedBatch { model.abandonOutgoing() }
-                        guard model.recoveryError == nil else { return }
-                        model.sendVerified(files, to: live)
-                        leaveReview()
-                    }
-                }
-                quiet("Change selection") { choose(live) }
-                quiet("Back", leaveReview)
+
             }
         } else {
             message("exclamationmark.circle", "Device left the network", "Bring \(phone.id) back online before sending.", "Find device") {

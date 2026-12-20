@@ -129,7 +129,7 @@ extension ReceivePanel {
                 guard outgoingGeneration == generation else { return }
                 sending = false; outgoingTask = nil
                 if Task.isCancelled { sendStatus = "Transfer cancelled" }
-                else if (error as? TransferFailure)?.status == 413 { sendStatus = "File too large. Choose smaller files." }
+                else if (error as? TransferFailure)?.status == 413 { sendStatus = error.localizedDescription }
                 else { sendStatus = "File access lost. Choose the files again." }
             }
         }

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Network
 
 @main
 struct ConsentTests {
@@ -80,7 +81,95 @@ struct ConsentTests {
         let bytes = try JSONSerialization.data(withJSONObject: files, options: [.sortedKeys, .withoutEscapingSlashes])
         return try TransferManifest(files, hash: TrustWire.hash(bytes))
     }
+    #if QUICKDROP_LISTENER_TEST
+    static func listenerRegression(_ identity: URL) async throws {
+        let rig = try Rig()
+        let listener = try UploadListener(identityFile: identity, password: "loopback", destination: rig.root)
+        defer { listener.stop() }
+        let handshake = MacTrustHandshake(identity: rig.receiver, store: rig.store)
+        let engine = try ManifestReceiver(identity: rig.receiver, trust: handshake, directory: rig.root, recovery: rig.recovery)
+        listener.presentManifest = { $0.decision.resolve("accepted") }
+        let ready = DispatchSemaphore(value: 0)
+        listener.start(state: { state in
+            if case .ready = state { ready.signal() }
+            if case let .failed(error) = state { fatalError("Listener failed: \(error)") }
+        }, trust: handshake, manifests: engine, confirmPairing: { _, _, reply in reply(true) },
+           approve: { _, _, _, reply in reply(false) }, saved: { _ in })
+        precondition(ready.wait(timeout: .now() + 5) == .success)
+        guard let port = listener.testPort else { fatalError("No loopback listener") }
+        func connectProbe() -> Int32 {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_port = port.bigEndian
+            address.sin_addr.s_addr = inet_addr("127.0.0.1")
+            let result = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            precondition(result == 0, "Loopback connect failed on \(port), errno \(errno)")
+            return fd
+        }
+        func expectCount(_ count: Int, seconds: Int = 3) async throws {
+            for _ in 0..<(seconds * 100) {
+                if listener.activeCount == count { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            fatalError("Expected \(count) slots in use, got \(listener.activeCount)")
+        }
+        for _ in 0..<16 {
+            let fd = connectProbe()
+            try await expectCount(1)
+            close(fd)
+            try await expectCount(0)
+        }
+        let idle = connectProbe()
+        defer { close(idle) }
+        try await expectCount(1)
+        try await expectCount(0, seconds: 19)
+        let endpoint = URL(string: "https://127.0.0.1:\(port)")!
+        let client = PhoneUpload(endpoint: endpoint, pin: listener.fingerprint)
+        defer { client.close() }
+        try await client.requireManifestSupport()
+        try await expectCount(0)
+        let suite = rig.suite + "-sender"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        _ = try await client.pair(identity: rig.sender, store: MacTrustStore(defaults: defaults), peerName: "Mac") { _, _ in true }
+        let folder = rig.root.appendingPathComponent("source")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("probe.txt")
+        let bytes = Data("QuickDrop loopback".utf8)
+        try bytes.write(to: file)
+        let manifest = try TransferManifest.prepare([file])
+        let id = try TrustWire.random()
+        let grant = try await client.offer(manifest: manifest, transferId: id, identity: rig.sender)
+        let receipt = try await client.send(file: file, metadata: manifest.files[0], manifest: manifest,
+            transferId: id, grantId: grant, identity: rig.sender)
+        let saved = try await client.savedReceipts(manifest: manifest, transferId: id, start: 0, identity: rig.sender)
+        check(saved[manifest.files[0].fileId] == receipt, "saved receipt survives failed discovery probes")
+        check(try Data(contentsOf: rig.root.appendingPathComponent("probe.txt")) == bytes, "loopback payload matches")
+        try await expectCount(0)
+        var sockets: [Int32] = []
+        defer { sockets.forEach { close($0) } }
+        for count in 1...8 {
+            sockets.append(connectProbe())
+            try await expectCount(count)
+        }
+        listener.stop()
+        try await expectCount(0)
+        print("Listener cleanup passed: 16 pre-TLS disconnects, idle timeout, pinned HTTPS and stop at capacity")
+    }
+    #endif
+
     static func main() async throws {
+        #if QUICKDROP_LISTENER_TEST
+        if #available(macOS 15, *), CommandLine.arguments.count > 2 {
+            try await listenerRegression(URL(fileURLWithPath: CommandLine.arguments[2]))
+        }
+        #endif
         if let address = ProcessInfo.processInfo.environment["QUICKDROP_TEST_ENDPOINT"],
            let pin = ProcessInfo.processInfo.environment["QUICKDROP_TEST_PIN"],
            let endpoint = URL(string: address) {
@@ -95,6 +184,10 @@ struct ConsentTests {
             try await correct.requireManifestSupport()
             print("Matching TLS pin accepted")
         }
+        check(NearbyPhones.routeHosts(["169.254.1.2", "192.168.1.11", "192.168.1.11"], hostname: "phone.local.") ==
+              ["192.168.1.11", "phone.local.", "169.254.1.2"], "prefer LAN and retain distinct fallbacks")
+        check(NearbyPhones.routeHosts(["169.254.1.2"], hostname: "phone.local.") ==
+              ["phone.local.", "169.254.1.2"], "try hostname before link-local")
         check(UploadListener.discoveryFields(fingerprint: "pin", supportsV2: true) ==
               ["id": "pin", "versions": "1,2"], "advertise both versions when ready")
         check(UploadListener.discoveryFields(fingerprint: "pin", supportsV2: false) ==
@@ -123,6 +216,11 @@ struct ConsentTests {
         files.append(files[0]); rejects("duplicate IDs") { _ = try parsed(files) }
         files = valid.files.map(\.object); files[0]["size"] = true
         rejects("boolean size") { _ = try parsed(files) }
+        let full = Array<Int?>(repeating: 1_073_741_824, count: 10)
+        precondition(TransferManifest.selectionFailure(full) == nil)
+        precondition(TransferManifest.selectionFailure(full + [1])?.code == "batch-limit")
+        precondition(TransferManifest.selectionFailure([1_073_741_825])?.code == "file-limit")
+        precondition(TransferManifest.selectionFailure(Array(repeating: 0, count: 10_001)) != nil)
         files[0]["size"] = 1_073_741_825; rejects("file limit") { _ = try parsed(files) }
         rejects("wrong manifest hash") { _ = try TransferManifest(valid.files.map(\.object), hash: String(repeating: "0", count: 64)) }
         do {

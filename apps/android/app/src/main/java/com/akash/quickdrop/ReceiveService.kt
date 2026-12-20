@@ -161,12 +161,23 @@ class ReceiveService : Service() {
             progress = { id, value -> main.post {
                 if (!destroyed && generation == currentGeneration) {
                     receiving.value = if (value == null) receiving.value - id else receiving.value + (id to value)
+                    if (value?.betweenFiles == true) {
+                        fun checkGrant() {
+                            if (destroyed || generation != currentGeneration || receiving.value[id] !== value) return
+                            if (value.active()) main.postDelayed(::checkGrant, 1000)
+                            else {
+                                receiving.value = receiving.value - id
+                                receiveIssue.value = "Sharing stopped" to "Check Downloads for completed files."
+                            }
+                        }
+                        main.postDelayed(::checkGrant, 1000)
+                    }
                 }
             } },
-            saved = { renamed -> main.post {
+            saved = { renamed, count -> main.post {
                 if (!destroyed && generation == currentGeneration) {
                     savedName.value = renamed
-                    savedCount.value++
+                    savedCount.value = count
                 }
             } },
             issue = { title, detail -> main.post {

@@ -174,6 +174,7 @@ private struct Home: View {
     @State private var photos = false
     @State private var selection: [PhotosPickerItem] = []
     @State private var files: [URL] = []
+    @State private var sizes: [Int?] = []
     @State private var loading = false
     @State private var media: [URL] = []
     @State private var stopping = false
@@ -210,10 +211,30 @@ private struct Home: View {
                     .multilineTextAlignment(.center).padding(20)
             }
             .background(Color(uiColor: .systemBackground))
-            .navigationTitle("QuickDrop")
-            .toolbar {
-                Button("Options", systemImage: "ellipsis.circle") { options = true }
-                    .disabled(!atHome)
+            .safeAreaInset(edge: .top) {
+                HStack(spacing: 10) {
+                    Text("QuickDrop").font(.largeTitle.bold()).minimumScaleFactor(0.7).lineLimit(1)
+                    Spacer()
+                    if atHome {
+                        let paused = model.availability.paused
+                        Button {
+                            if paused { model.start() } else { model.stop() }
+                        } label: {
+                            Image(systemName: paused ? "play.fill" : "pause.fill")
+                                .frame(width: 44, height: 44).background(.primary.opacity(0.1), in: Circle())
+                        }.accessibilityLabel(paused ? "Resume sharing" : "Pause sharing")
+                        Button { options = true } label: {
+                            Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                                .background(.primary.opacity(0.1), in: Circle())
+                        }.accessibilityLabel("Paired devices")
+                    }
+                }.padding(.horizontal, 20).padding(.vertical, 8).background(.background)
+            }
+            .safeAreaInset(edge: .bottom) {
+                if atHome && model.receiver != nil {
+                    Text("Keep QuickDrop open to receive files.").font(.footnote)
+                        .foregroundStyle(.secondary).padding(.vertical, 12)
+                }
             }
             .tint(.primary)
         }
@@ -333,7 +354,9 @@ private struct Home: View {
 
     private func fileRow(_ name: String, detail: String = "") -> some View {
         HStack {
-            Image(systemName: "doc").foregroundStyle(.secondary)
+            let ext = (name as NSString).pathExtension.lowercased()
+            Image(systemName: ["jpg", "jpeg", "heic", "png", "webp"].contains(ext) ? "photo" : "doc")
+                .foregroundStyle(.secondary)
             Text(name).lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading)
             Spacer()
             Text(detail).foregroundStyle(.secondary)
@@ -347,6 +370,7 @@ private struct Home: View {
     private func clearFiles() {
         for url in media { try? FileManager.default.removeItem(at: url) }
         media = []
+        sizes = []
         files = []
         target = nil
     }
@@ -405,9 +429,8 @@ private struct Home: View {
         } else if model.hasUnfinishedBatch || !model.sendStatus.isEmpty {
             title(model.sendStatus)
             if let batch = model.outgoingBatch, !batch.complete {
-                ForEach(batch.files, id: \.fileId) { file in
-                    Text(file.basename + (batch.receipts[file.fileId] == nil ? " · Unconfirmed" : " · Saved"))
-                }
+                let count = batch.files.filter { batch.receipts[$0.fileId] == nil }.count
+                Text(count == 1 ? "1 file unconfirmed" : "\(count) files unconfirmed").font(.headline)
                 Text("Unconfirmed files may already be saved. Sending again may create duplicates.")
             }
             action("Done") { model.abandonOutgoing(); model.sendStatus = "" }
@@ -425,19 +448,64 @@ private struct Home: View {
         } else if loading {
             ProgressView("Preparing files…")
         } else if let target, !files.isEmpty {
-            title("Send to " + (model.verifiedName(for: target) ?? target.id) + "?")
-            ForEach(files.indices, id: \.self) { fileRow(files[$0].lastPathComponent) }
-            action("Send") {
-                guard model.receiver != nil, model.verifiedName(for: target) != nil else {
-                    clearFiles(); message = "Reconnect and verify this device first."; return
-                }
-                model.sendVerified(files, to: target)
-            }
-            Button("Cancel") { clearFiles() }
+            review(target)
         } else if let qr = model.qr {
             title("Scan with QuickDrop on Android")
             Image(uiImage: qr.image).interpolation(.none).resizable().scaledToFit().padding().background(.white)
             action("Done") { model.qr = nil }
+        }
+    }
+
+    private func review(_ peer: NearbyPhones.Phone) -> some View {
+        let problem = TransferManifest.selectionFailure(sizes)
+        let count = files.count == 1 ? "1 file" : "\(files.count) files"
+        let known = sizes.compactMap { $0 }
+        let total = problem == nil && known.count == files.count ? " · " + size(known.reduce(0) { $0 + Int64($1) }) : ""
+        return VStack(spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.verifiedName(for: peer) ?? peer.id).font(.headline)
+                    if model.verifiedName(for: peer) != nil {
+                        Label("Verified", systemImage: "checkmark.seal.fill").font(.subheadline).foregroundStyle(.blue)
+                    }
+                }.multilineTextAlignment(.leading)
+                Spacer()
+                if problem == nil {
+                    Button("Send " + count) {
+                        guard model.receiver != nil, model.verifiedName(for: peer) != nil else {
+                            clearFiles(); message = "Reconnect and verify this device first."; return
+                        }
+                        model.sendVerified(files, to: peer)
+                    }.font(.headline).buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Color.primary)
+                        .foregroundStyle(Color(uiColor: .systemBackground)).controlSize(.large)
+                        .disabled(sizes.count != files.count)
+                }
+            }
+            if let problem { Text(problem.localizedDescription) }
+            HStack {
+                Button("Cancel") { clearFiles() }
+                Spacer()
+                Button("Change selection") { clearFiles(); target = peer; sources = true }
+            }.frame(minHeight: 44)
+            Divider()
+            if files.count == 1, let first = files.first {
+                fileRow(first.lastPathComponent, detail: known.first.map { size(Int64($0)) } ?? "")
+            } else {
+                DisclosureGroup(count + total) {
+                    ScrollView {
+                        LazyVStack(spacing: 16) {
+                            ForEach(files.indices, id: \.self) { index in
+                                let bytes = sizes.indices.contains(index) ? sizes[index] : nil
+                                fileRow(files[index].lastPathComponent, detail: bytes.map { size(Int64($0)) } ?? "")
+                            }
+                        }.padding(.vertical, 12)
+                    }.frame(height: min(240, CGFloat(files.count) * 48))
+                }.id(files)
+            }
+        }.task(id: files) {
+            let selection = files
+            let result = await Task.detached(priority: .utility) { selection.map(TransferManifest.fileSize) }.value
+            if !Task.isCancelled { sizes = result }
         }
     }
 
@@ -503,7 +571,6 @@ private struct Home: View {
                 model.showReceiverQR()
                 if model.qr == nil { message = "Connect to Wi-Fi to show a QR code." }
             }.font(.subheadline.weight(.semibold))
-            Text("Keep QuickDrop open to receive files.").font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -524,34 +591,34 @@ private struct Home: View {
     private var settings: some View {
         NavigationStack {
             List {
-                Toggle(isOn: Binding(get: { !model.availability.paused }, set: { $0 ? model.start() : model.stop() })) {
-                    Label("Available nearby", systemImage: "antenna.radiowaves.left.and.right")
-                }
-                .tint(Color(uiColor: .systemGreen))
-                NavigationLink {
-                    List(model.trustedDevices) { peer in
-                        VStack(alignment: .leading) {
-                            HStack {
-                                Text(peer.displayName)
-                                Spacer()
-                                Button("Forget", role: .destructive) { forgetting = peer }
-                            }
+                ForEach(model.trustedDevices) { peer in
+                    Section {
+                        DisclosureGroup {
+                            Button("Forget device…", role: .destructive) { forgetting = peer }
+                                .buttonStyle(.borderless).padding(.vertical, 8)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(peer.displayName).font(.headline)
+                                Label("Verified", systemImage: "checkmark.seal.fill")
+                                    .foregroundStyle(.blue).font(.subheadline)
+                            }.padding(.vertical, 6)
+                        }
+                        if !phones.phones.contains(where: { route in
+                            model.trustStore.key(forTLSPin: route.fingerprint) == peer.publicKey
+                        }) {
                             Toggle("Clipboard Sync", isOn: Binding(get: { clipboard.peer == peer.id },
-                                set: { clipboard.select($0 ? peer.id : nil) }))
+                                set: { clipboard.select($0 ? peer.id : nil) })).tint(.green)
                         }
                     }
-                    .overlay { if model.trustedDevices.isEmpty { ContentUnavailableView("No paired devices", systemImage: "iphone") } }
-                    .navigationTitle("Paired devices")
-                    .alert("Forget this device?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), presenting: forgetting) { peer in
-                        Button("Forget", role: .destructive) { model.forgetDevice(peer.id) }
-                        Button("Cancel", role: .cancel) {}
-                    } message: { Text("You’ll need to verify " + $0.displayName + " again.") }
-                } label: {
-                    Label("Paired devices", systemImage: "checkmark.seal").badge(model.trustedDevices.count)
                 }
-            }.tint(.primary)
-            .navigationTitle("QuickDrop").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { options = false } }
+            }
+            .overlay { if model.trustedDevices.isEmpty { ContentUnavailableView("No paired devices", systemImage: "iphone") } }
+            .navigationTitle("Paired devices").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Close", systemImage: "xmark") { options = false } }
+            .alert("Forget this device?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), presenting: forgetting) { peer in
+                Button("Forget", role: .destructive) { model.forgetDevice(peer.id) }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("You’ll need to verify " + $0.displayName + " again.") }
         }
     }
 }
