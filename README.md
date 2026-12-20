@@ -35,7 +35,7 @@ The community app is ad hoc signed and unnotarized. If macOS blocks it, [verify 
 3. Choose one or more files, check the destination and send. On Android you can also use **Share → QuickDrop** from another app.
 4. Review the request on the other device and accept it. Find your files in **Downloads** on Android and Mac, or **Files → On My iPhone → QuickDrop** on iPhone.
 
-QuickDrop remembers verified devices. Each batch still needs approval. The limit is **1 GiB per file**.
+QuickDrop remembers verified devices. Each batch still needs approval. Each file can be up to **1 GiB**. A verified transfer can include up to **10,000 files** totaling **10 GiB** (about 10.74 GB). If the selection exceeds that total, send it in smaller groups.
 
 ![Android, Mac and iPhone showing the QuickDrop interface](media/devices.png)
 
@@ -45,7 +45,7 @@ QuickDrop remembers verified devices. Each batch still needs approval. The limit
 
 Requires QuickDrop 1.1.0 or later on both devices.
 
-1. Pair a Mac with an iPhone or Android phone. On both devices, open **Options → Paired devices** and turn on **Clipboard Sync** for the other device. A phone syncs with one Mac at a time.
+1. Pair a Mac with an iPhone or Android phone. On both devices, open **Options → Paired devices** (in 1.2.0, tap **•••** directly) and turn on **Clipboard Sync** for the other device. A phone syncs with one Mac at a time.
 2. Leave QuickDrop running in the Mac menu bar. Copy text or an image on either device while both are on the same network.
 3. On Android, tap **Sync clipboard** in the QuickDrop notification or Quick Settings. A small window briefly takes focus, syncs once and closes. You can also open QuickDrop on Android or iPhone to sync.
 4. Paste on the other device. If you copy several items before opening the phone app, QuickDrop syncs the latest item if it’s text or an image. It replaces the destination clipboard automatically.
@@ -65,7 +65,7 @@ QuickDrop keeps no clipboard history. Copies made before enabling sync are skipp
 ### If a device is missing
 
 - Refresh the nearby list. Check that the Wi-Fi network allows devices to reach each other. To locate a Mac, choose **Show QR Code** on the Mac and scan it in QuickDrop on your phone.
-- On iPhone, unlock the phone, reopen QuickDrop and enable **Available nearby**. Switching apps pauses receiving.
+- On iPhone, unlock the phone, reopen QuickDrop and enable **Available nearby** (in 1.2.0, tap **Resume sharing** if paused). Switching apps pauses receiving.
 - On Android, reopen QuickDrop after a restart. On Mac, quit any second copy of QuickDrop.
 
 **Interrupted transfer?** Check which files arrived before resending the missing ones.
@@ -179,9 +179,24 @@ sh apps/macos/Tests/run-consent.sh
 sh apps/macos/Tests/run-lifecycle.sh
 ```
 
-These checks cover protocol fixtures and local app behavior. Verify discovery, pairing and transfers on real devices before releasing.
+On macOS 15 or later, the consent suite also runs a local TLS receiver on a temporary loopback port with a disposable certificate. It checks that failed discovery connections and an idle handshake release capacity, then verifies a paired transfer and its saved receipt. Allow at least 15 seconds for the timeout test.
+
+Verify discovery, pairing and transfers on real devices before releasing. Leave QuickDrop open on an unlocked iPhone for at least five minutes with Mac and Android discovery active, then check that both peers can still send to it.
 
 </details>
+
+## Roadmap
+
+### 1.2.0 · Bug fixes
+
+- Use Pause or Resume in the header. The three-dot button opens paired devices directly. On Mac, use the QR icon to display a pairing code.
+- Review the recipient and send from the top of the selection. Expand the file count to inspect names. Oversized selections explain which limit applies.
+- Keep the Apple receiver available after repeated discovery checks. Try other advertised addresses when the first route fails.
+- Identify nearby iPhones with a phone icon on Android, keep Android progress visible between files and summarize unconfirmed files on iPhone.
+
+### 1.3.0 · Larger transfers
+
+Target larger individual files and batches with the negotiated streaming extension covered by the [protocol tests](protocol/tests/test_streaming_contract.py). Its proposed ceilings are 64 GiB per file and 128 GiB per batch, subject to storage and receiver limits. Start with Mac ↔ Android and validate iPhone support separately. Preserve existing limits for older peers. Test a 12 GB batch, interrupted transfers, cancellation, low storage and duplicate prevention before release.
 
 ## License
 

@@ -53,8 +53,31 @@ struct TransferManifest {
         }
     }
     static func isHash(_ value: String) -> Bool { value.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil }
+    static func selectionFailure(_ sizes: [Int?]) -> TransferFailure? {
+        guard sizes.count <= 10_000 else { return TransferFailure(413, "count-limit") }
+        var total: Int64 = 0
+        for case let size? in sizes {
+            guard size <= 1_073_741_824 else { return TransferFailure(413, "file-limit") }
+            total += Int64(max(0, size))
+            guard total <= 10_737_418_240 else { return TransferFailure(413, "batch-limit") }
+        }
+        return nil
+    }
+
+    static func fileSize(_ url: URL) -> Int? {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        return try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+    }
+
     static func prepare(_ urls: [URL]) throws -> TransferManifest {
         try Task.checkCancellation()
+        guard urls.count <= 10_000 else { throw TransferFailure(413, "count-limit") }
+        let sizes = try urls.map { url in
+            try Task.checkCancellation()
+            return fileSize(url)
+        }
+        if let failure = selectionFailure(sizes) { throw failure }
         var files: [[String: Any]] = []
         for url in urls {
             try Task.checkCancellation()
@@ -89,7 +112,10 @@ struct TransferFailure: LocalizedError {
         case "source-unavailable": return "The original file is unavailable. Use Locate original to restore access, then retry."
         case "source-changed": return "The source changed. Restore the original file before retrying, or review saved files before starting a new transfer."
         case "recovery-required": return "A previous save needs local recovery before this transfer can continue."
-        case "manifest-limit", "file-limit": return "Choose at most 10,000 files, each up to 1 GiB and totaling up to 10 GiB."
+        case "file-limit": return "Each file must be 1 GiB or smaller."
+        case "count-limit": return "Choose at most 10,000 files at a time."
+        case "batch-limit": return "Selection exceeds 10 GiB (10.74 GB). Send fewer files at a time."
+        case "manifest-limit": return "The selection or its file details exceed the transfer limits. Choose fewer files."
         case "transfer-expired": return "This transfer's recovery window has expired. Review saved files before starting a new transfer."
         default: return "The transfer could not continue. Check the receiving device before sending again."
         }

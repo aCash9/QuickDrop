@@ -248,6 +248,38 @@ object ConsentRegression {
                 "fileId" to m.files[0].fileId)), 5, ByteArrayInputStream(byteArrayOf()))
             check(duplicate.first == 200 && duplicate.second.contentEquals(first) && r.publishes == 1)
         } }
+        test("batch progress survives file boundaries and finishes once after the empty last file") { Rig().use { r ->
+            val first = r.file()
+            val empty = r.file(byteArrayOf(), "empty.txt")
+            val m = TransferManifest.create(listOf(first, empty))
+            val grant = r.grant(m)
+            val events = mutableListOf<TransferReceiver.Progress?>()
+            val saved = mutableListOf<Int>()
+            fun write(file: ManifestFile, bytes: ByteArray) = r.engine.file(
+                r.signed("files", r.base(m) + mapOf("grantId" to grant, "fileId" to file.fileId)),
+                file.size, ByteArrayInputStream(bytes), { _, _, count -> saved.add(count) }, { events.add(it) })
+            write(first, "hello".toByteArray())
+            check(saved.isEmpty() && null !in events && events.last()!!.betweenFiles)
+            check(events.last()!!.active() && events.last()!!.bytes == m.total)
+            write(empty, byteArrayOf())
+            write(empty, byteArrayOf())
+            check(events.last() == null && events.count { it == null } == 1 && saved == listOf(2))
+        } }
+        test("stop between requests invalidates the pending batch without success") { Rig().use { r ->
+            val first = r.file()
+            val next = r.file(name = "next.txt")
+            val m = TransferManifest.create(listOf(first, next))
+            val grant = r.grant(m)
+            var last: TransferReceiver.Progress? = null
+            r.engine.file(r.signed("files", r.base(m) + mapOf("grantId" to grant, "fileId" to first.fileId)),
+                first.size, ByteArrayInputStream("hello".toByteArray()), { _, _, _ -> error("early success") }) { last = it }
+            val waiting = requireNotNull(last)
+            check(waiting.betweenFiles && waiting.active())
+            waiting.stop()
+            check(!waiting.active())
+            rejects { r.write(m, grant, next) }
+            check(r.publishes == 1)
+        } }
         test("receiver progress and stop are scoped to the approved grant") { Rig().use { r ->
             val m = TransferManifest.create(listOf(r.file()))
             val grant = r.grant(m)

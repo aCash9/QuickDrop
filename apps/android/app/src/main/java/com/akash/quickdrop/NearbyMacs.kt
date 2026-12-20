@@ -14,7 +14,7 @@ internal class NearbyMacs(
     private val changed: (List<Mac>) -> Unit,
     private val failed: (permissionDenied: Boolean) -> Unit,
 ) {
-    data class Mac(val name: String, val endpoint: URI, val fingerprint: String, val proof: String? = null)
+    data class Mac(val name: String, val endpoint: URI, val fingerprint: String, val proof: String? = null, val isPhone: Boolean = false)
 
     private val nsd = context.getSystemService(NsdManager::class.java)
     private val main = Handler(Looper.getMainLooper())
@@ -25,29 +25,34 @@ internal class NearbyMacs(
     private var resolving = false
     private var closed = false
 
-    private val discovery = object : NsdManager.DiscoveryListener {
+    private val discovery = listener(false)
+    private val phones = listener(true)
+
+    private fun key(service: NsdServiceInfo) = service.serviceType.trim('.') + "/" + service.serviceName
+
+    private fun listener(phoneOnly: Boolean) = object : NsdManager.DiscoveryListener {
         override fun onDiscoveryStarted(type: String) = Unit
         override fun onDiscoveryStopped(type: String) = Unit
-        override fun onStartDiscoveryFailed(type: String, error: Int) { main.post { if (!closed) failed(false) } }
+        override fun onStartDiscoveryFailed(type: String, error: Int) { main.post { if (!closed && !phoneOnly) failed(false) } }
         override fun onStopDiscoveryFailed(type: String, error: Int) = Unit
         override fun onServiceFound(service: NsdServiceInfo) {
             main.post {
                 if (!closed) {
-                    visible[service.serviceName] = service
-                    retries.remove(service.serviceName)
-                    pending[service.serviceName] = service
+                    visible[key(service)] = service
+                    retries.remove(key(service))
+                    pending[key(service)] = service
                     resolveNext()
                 }
             }
         }
         override fun onServiceLost(service: NsdServiceInfo) {
             main.post {
-                visible.remove(service.serviceName)
-                retries.remove(service.serviceName)
-                pending.remove(service.serviceName)
+                visible.remove(key(service))
+                retries.remove(key(service))
+                pending.remove(key(service))
                 main.postDelayed({
-                    if (!closed && service.serviceName !in visible) {
-                        available.remove(service.serviceName)
+                    if (!closed && key(service) !in visible) {
+                        available.remove(key(service))
                         changed(available.values.flatten())
                     }
                 }, 1500)
@@ -58,6 +63,8 @@ internal class NearbyMacs(
     fun start() {
         try {
             nsd.discoverServices("_quickdrop._tcp.", NsdManager.PROTOCOL_DNS_SD, discovery)
+            // Both discovery listeners feed the same serialized resolver.
+            runCatching { nsd.discoverServices("_quickdrop-phone._tcp.", NsdManager.PROTOCOL_DNS_SD, phones) }
         } catch (_: SecurityException) {
             failed(true)
         }
@@ -66,6 +73,7 @@ internal class NearbyMacs(
     fun close() {
         closed = true
         runCatching { nsd.stopServiceDiscovery(discovery) }
+        runCatching { nsd.stopServiceDiscovery(phones) }
     }
 
     // The compatibility API permits only one resolution at a time.
@@ -83,29 +91,34 @@ internal class NearbyMacs(
                 main.post {
                     resolving = false
                     if (closed) return@post
-                    if (visible[service.serviceName] === service && info != null && info.serviceName == service.serviceName) {
+                    if (visible[key(service)] === service && info != null && info.serviceName == service.serviceName) {
+                        val isPhone = info.attributes["platform"]?.toString(Charsets.US_ASCII) == "ios"
+                        if (service.serviceType.contains("_quickdrop-phone") && !isPhone) {
+                            resolveNext()
+                            return@post
+                        }
                         val addresses = if (Build.VERSION.SDK_INT >= 34) info.hostAddresses
                             else listOfNotNull(info.host)
                         val pin = info.attributes["id"]?.toString(Charsets.US_ASCII)
                         if (pin != null && pin.matches(Regex("[a-f0-9]{64}"))) {
-                            available[info.serviceName] = addresses
+                            available[key(service)] = addresses
                                 .sortedBy { it !is Inet4Address }
                                 .mapNotNull { address ->
                                     val host = address.hostAddress ?: return@mapNotNull null
                                     val endpoint = runCatching {
                                         URI("https", null, host, info.port, null, null, null)
                                     }.getOrNull() ?: return@mapNotNull null
-                                    Mac(info.serviceName, endpoint, pin, info.attributes["proof"]?.toString(Charsets.US_ASCII))
+                                    Mac(info.serviceName, endpoint, pin, info.attributes["proof"]?.toString(Charsets.US_ASCII), isPhone)
                                 }
-                            if (!available[info.serviceName].isNullOrEmpty()) {
-                                retries.remove(info.serviceName)
+                            if (!available[key(service)].isNullOrEmpty()) {
+                                retries.remove(key(service))
                                 changed(available.values.flatten())
                                 resolveNext()
                                 return@post
                             }
                         }
                     }
-                    val name = service.serviceName
+                    val name = key(service)
                     val attempt = retries[name] ?: 0
                     if (visible[name] === service && attempt < 3) {
                         retries[name] = attempt + 1

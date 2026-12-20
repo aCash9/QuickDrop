@@ -8,7 +8,8 @@ final class UploadListener {
     private let queue = DispatchQueue(label: "QuickDrop.listener")
     private let worker = DispatchQueue(label: "QuickDrop.upload", attributes: .concurrent)
     private let store: ReceivedFileStore
-    private let accepted = DispatchSemaphore(value: 8)
+    // Only the listener queue admits and removes connections. Membership owns the slot.
+    private static let capacity = 8
     private let legacyLock = NSLock()
     private var grant: (token: String, remaining: Int, expires: DispatchTime)?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
@@ -47,7 +48,13 @@ final class UploadListener {
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_local_identity(tls.securityProtocolOptions, tlsIdentity)
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
-        listener = try NWListener(using: NWParameters(tls: tls, tcp: NWProtocolTCP.Options()), on: 8765)
+        let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+        #if QUICKDROP_LISTENER_TEST
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters, on: .any)
+        #else
+        listener = try NWListener(using: parameters, on: 8765)
+        #endif
         store = ReceivedFileStore(directory: destination)
     }
 
@@ -65,8 +72,12 @@ final class UploadListener {
                saved: @escaping (URL) -> Void) {
         trustHandshake = trust
         self.manifests = manifests
+        #if !QUICKDROP_LISTENER_TEST
         var fields = Self.discoveryFields(fingerprint: fingerprint, supportsV2: trust != nil && manifests != nil)
         if let trust, manifests != nil { fields["proof"] = try? trust.routeProof(fingerprint) }
+        #if os(iOS)
+        fields["platform"] = "ios"
+        #endif
         listener.service = NWListener.Service(name: Host.current().localizedName, type: "_quickdrop._tcp",
                                              txtRecord: NWTXTRecord(fields))
         #if os(iOS)
@@ -74,13 +85,21 @@ final class UploadListener {
         phoneService?.setTXTRecord(NetService.data(fromTXTRecord: fields.mapValues { Data($0.utf8) }))
         phoneService?.publish()
         #endif
+        #endif
         listener.stateUpdateHandler = state
         listener.newConnectionHandler = { [weak self] connection in
-            guard let self, !self.stopped, self.accepted.wait(timeout: .now()) == .success else {
+            guard let self, !self.stopped, self.connections.count < Self.capacity else {
                 connection.cancel()
                 return
             }
             self.connections[ObjectIdentifier(connection)] = connection
+            connection.stateUpdateHandler = { [weak self, weak connection] state in
+                guard let self, let connection else { return }
+                switch state {
+                case .failed, .cancelled: self.finish(connection)
+                default: break
+                }
+            }
             connection.start(queue: self.queue)
             self.worker.async {
                 self.handle(connection, confirmPairing: confirmPairing, approve: approve, saved: saved)
@@ -101,8 +120,20 @@ final class UploadListener {
         queue.async {
             self.stopped = true
             self.listener.cancel()
-            self.connections.values.forEach { $0.cancel() }
+            for connection in Array(self.connections.values) { self.finish(connection) }
         }
+    }
+
+    #if QUICKDROP_LISTENER_TEST
+    var testPort: UInt16? { listener.port?.rawValue }
+    var activeCount: Int { queue.sync { connections.count } }
+    #endif
+
+    private func finish(_ connection: NWConnection) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard connections.removeValue(forKey: ObjectIdentifier(connection)) != nil else { return }
+        connection.stateUpdateHandler = nil
+        connection.cancel()
     }
 
     private func handle(_ connection: NWConnection, confirmPairing: @escaping (String, String, @escaping (Bool) -> Void) -> Void,
@@ -388,13 +419,17 @@ final class UploadListener {
     }
     private func reply(_ connection: NWConnection, status: String, body: Data, headers: String = "Content-Type: application/json\r\n") {
         let reply = Data("HTTP/1.1 \(status)\r\n\(headers)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body
-        connection.send(content: reply, completion: .contentProcessed { _ in
-            self.queue.async {
-                connection.cancel()
-                self.connections.removeValue(forKey: ObjectIdentifier(connection))
-                self.accepted.signal()
+        queue.async { [self, connection] in
+            guard self.connections[ObjectIdentifier(connection)] != nil else { return }
+            // A failed TLS transport may never deliver a send completion.
+            self.queue.asyncAfter(deadline: .now() + .seconds(15)) { [weak self, weak connection] in
+                if let connection { self?.finish(connection) }
             }
-        })
+            connection.send(content: reply, completion: .contentProcessed { [weak self, weak connection] _ in
+                guard let self, let connection else { return }
+                self.queue.async { self.finish(connection) }
+            })
+        }
     }
 
     private func read(_ connection: NWConnection, maximum: Int, deadline: DispatchTime) throws -> Data {
@@ -404,7 +439,11 @@ final class UploadListener {
             result.ready.signal()
         }
         guard result.ready.wait(timeout: min(deadline, .now() + .seconds(15))) == .success,
-              let data = result.data, !data.isEmpty else { throw Failure.request }
+              let data = result.data, !data.isEmpty else {
+            // The first read also bounds the TLS handshake. EOF has no response to send.
+            queue.async { self.finish(connection) }
+            throw Failure.request
+        }
         return data
     }
 

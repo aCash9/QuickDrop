@@ -27,7 +27,7 @@ internal class PhoneReceiver(
     private val status: (String) -> Unit,
     private val progress: (String, TransferReceiver.Progress?) -> Unit,
     private val nearby: (NearbyMacs.Mac) -> Unit,
-    private val saved: (String?) -> Unit,
+    private val saved: (String?, Int) -> Unit,
     private val issue: (String, String) -> Unit,
     private val approveManifest: (ManifestConsent) -> Unit,
     private val compareIdentity: (String, String, String) -> CompletableFuture<Boolean> = { _, _, _ ->
@@ -202,7 +202,10 @@ internal class PhoneReceiver(
                     require(length <= 1_073_741_824 && fields["content-type"] == "application/octet-stream")
                     proof = TrustWire.decode(fields["quickdrop-proof"] ?: error("Missing proof"))
                     require(proof.size <= 8192)
-                    engine.file(proof, length, input, ::reportSaved) { value ->
+                    engine.file(proof, length, input, { name, id, count ->
+                        reportSaved(name, id, count)
+                        status("Saved to Downloads.")
+                    }) { value ->
                         if (value != null) active = value.grantId
                         active?.let { progress(it, value) }
                     }
@@ -214,9 +217,6 @@ internal class PhoneReceiver(
                         "receipts" -> engine.receipts(proof)
                         else -> engine.cancel(proof)
                     }
-                }
-                if (operation == "files" && result.first == 201) {
-                    status("File saved to Downloads.")
                 }
                 return reply("${result.first} Result", body = result.second)
             } catch (failure: Exception) {
@@ -290,7 +290,7 @@ internal class PhoneReceiver(
     private fun save(name: String, size: Long, digest: ByteArray, input: BufferedInputStream) {
         val destination = newDownload(name)
         saveDownload(destination, size, digest, input)
-        reportSaved(name, destination.recoveryId)
+        reportSaved(name, destination.recoveryId, 1)
     }
 
     private fun cleanupInterruptedDownloads() {
@@ -314,14 +314,15 @@ internal class PhoneReceiver(
         }
     }
 
-    private fun reportSaved(original: String, id: String) {
+    private fun reportSaved(original: String, id: String, count: Int) {
+        if (count > 1) return saved(null, count)
         val renamed = runCatching {
             context.contentResolver.query(android.net.Uri.parse(id),
                 arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0)?.takeIf { name -> name != original } else null
             }
         }.getOrNull()
-        saved(renamed)
+        saved(renamed, count)
     }
 
     private fun newDownload(name: String): TransferDestination {

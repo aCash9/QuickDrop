@@ -428,7 +428,7 @@ class MainActivity : ComponentActivity() {
                                     }.getOrDefault(false)
                                     val live = probe() || (mac in previous && run { delay(500); probe() })
                                     if (live && known && mac.endpoint.port == 8765 && isLocalAddress(mac.endpoint.host)) {
-                                        verifiedStore.rememberAddress(mac.fingerprint, mac.endpoint.host)
+                                        verifiedStore.rememberAddress(mac.fingerprint, mac.endpoint.host, mac.isPhone)
                                     }
                                     mac.takeIf { live }
                                 }
@@ -438,7 +438,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val clipboardMac = reachable.firstOrNull { mac ->
-                    clipboardPeer != null && verifiedStore.knownAt(mac.fingerprint)?.deviceId == clipboardPeer
+                    !mac.isPhone && clipboardPeer != null && verifiedStore.knownAt(mac.fingerprint)?.deviceId == clipboardPeer
                 }
                 LaunchedEffect(clipboardMac, clipboardPeer, browsing, verifiedDevices) {
                     val id = clipboardPeer ?: return@LaunchedEffect
@@ -502,8 +502,12 @@ class MainActivity : ComponentActivity() {
                     verifiedDevices = verifiedStore.all()
                 }
 
+                val phonePins = devices.filter { it.isPhone }.map { it.fingerprint }.toSet()
+                val phoneIds = verifiedDevices.filter { verifiedStore.isPhone(it.deviceId) }.map { it.deviceId }.toSet() +
+                    phonePins.mapNotNull { verifiedStore.knownAt(it)?.deviceId }
+                fun isPhone(pin: String) = pin in phonePins || verifiedStore.knownAt(pin)?.deviceId in phoneIds
                 val destinations = if (browsing) reachable.filter { it in candidates && (it in advertised || it.fingerprint in pairedPins) }.distinctBy { it.fingerprint }
-                    .map { it.copy(name = pairedNames[it.fingerprint] ?: it.name) } else emptyList()
+                    .map { it.copy(name = pairedNames[it.fingerprint] ?: it.name, isPhone = isPhone(it.fingerprint)) } else emptyList()
                 val searchingNearby = browsing && !sending && !searchElapsed && !discoveryFailed && destinations.isEmpty()
 
                 val outgoingComparison = comparison ?: serviceComparison
@@ -532,8 +536,16 @@ class MainActivity : ComponentActivity() {
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 val home = receiveIssue == null && pendingConfirmation == null && !sending && receiving.isEmpty() && !showingPrompt && receipt == null && savedCount == 0 &&
                     pairing == null && pairError == null && notice == null && !choosing && selectedPin == null &&
-                    legacyDestination == null && discoveryEnabled && !linkError && !scanError && !alertOff
-                val showOptions = home && (destinations.isNotEmpty() || verifiedDevices.isNotEmpty())
+                    legacyDestination == null && Build.VERSION.SDK_INT >= 29 && !linkError && !scanError && !alertOff
+                fun toggleSharing() {
+                    val enabled = !available
+                    receivePrefs.edit().putBoolean("enabled", enabled).commit()
+                    val service = Intent(this@MainActivity, ReceiveService::class.java)
+                    if (enabled) {
+                        restored = true
+                        startForegroundService(service)
+                    } else stopService(service)
+                }
                 val scroll = rememberScrollState()
                 LaunchedEffect(showingPrompt, sending, selectedPin, notice, receipt, choosing, stopping, pairing) {
                     scroll.scrollTo(0)
@@ -546,9 +558,22 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("QuickDrop", Modifier.weight(1f), fontFamily = FontFamily.Serif, fontSize = 36.sp, letterSpacing = (-1.8).sp)
-                            if (showOptions) IconButton(onClick = { options = true }, modifier = Modifier
+                            if (home) IconButton(onClick = ::toggleSharing, modifier = Modifier
                                 .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
-                                .semantics { contentDescription = "More options" }) {
+                                .semantics { contentDescription = if (available) "Pause sharing" else "Resume sharing" }) {
+                                val ink = MaterialTheme.colorScheme.onSurface
+                                Canvas(Modifier.size(24.dp)) {
+                                    val u = size.width / 24f
+                                    if (available) {
+                                        for (x in listOf(8f, 16f)) drawLine(ink, Offset(x*u, 5*u), Offset(x*u, 19*u), 3*u)
+                                    } else drawPath(androidx.compose.ui.graphics.Path().apply {
+                                        moveTo(7*u, 4*u); lineTo(19*u, 12*u); lineTo(7*u, 20*u); close()
+                                    }, ink)
+                                }
+                            }
+                            if (home) IconButton(onClick = { options = true }, modifier = Modifier.padding(start = 8.dp)
+                                .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+                                .semantics { contentDescription = "Paired devices" }) {
                                 val ink = MaterialTheme.colorScheme.onSurface
                                 Canvas(Modifier.size(24.dp)) {
                                     for (offset in -1..1) drawCircle(ink, 1.8.dp.toPx(), center + Offset(offset * 7.dp.toPx(), 0f))
@@ -561,13 +586,13 @@ class MainActivity : ComponentActivity() {
                         val legacy = legacyDestination
                         val stoppingItem = receiving[stopping]
                         if (verify != null) {
-                            ComparisonCard(verify.name, verify.code, false) {
+                            ComparisonCard(verify.name, verify.code, false, verify.deviceId in phoneIds) {
                                 if (it && verifiedStore.get(verify.deviceId) == null) pendingConfirmation = verify
                                 verify.decision.complete(it)
                                 if (!it) notice = "Pairing stopped" to "The codes didn’t match. No files were sent."
                             }
                         } else if (outgoingComparison != null) {
-                            ComparisonCard(outgoingComparison.name, outgoingComparison.code, outgoingComparison.changedIdentity) {
+                            ComparisonCard(outgoingComparison.name, outgoingComparison.code, outgoingComparison.changedIdentity, pairing?.isPhone == true || outgoingComparison.deviceId in phoneIds) {
                                 outgoingComparison.decision.complete(it)
                                 if (comparison === outgoingComparison) {
                                     if (!it) pairError = "Pairing stopped"
@@ -575,7 +600,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         } else if (request != null) {
-                            RequestCard(request) {
+                            RequestCard(request, request.manifest?.peer?.deviceId in phoneIds) {
                                 request.decision.complete(it)
                                 if (!it) notice = "Request dismissed" to "No files were transferred."
                             }
@@ -594,16 +619,16 @@ class MainActivity : ComponentActivity() {
                             DeviceCard {
                                 when {
                                     uploading -> TransferBody(current.destination, transferMeter.bytes, transferMeter.total,
-                                        if (current.legacy) "Legacy sharing · Unverified" else summary, false) { stopping = current.id }
+                                        if (current.legacy) "Legacy sharing · Unverified" else summary, false, isPhone(current.pin)) { stopping = current.id }
                                     waiting -> {
-                                        TransferRoute()
+                                        TransferRoute(isPhone = isPhone(current.pin))
                                         ScreenTitle("Waiting for approval")
                                         Hint("${current.destination} · $summary")
                                         verificationCode?.let { CodeBlock(it) }
                                         Quiet("Cancel") { stopping = current.id }
                                     }
                                     else -> {
-                                        DeviceHeading(current.destination, if (current.legacy) "Unverified" else "Connecting…")
+                                        DeviceHeading(current.destination, if (current.legacy) "Unverified" else "Connecting…", isPhone(current.pin))
                                         ScreenTitle(if (current.state == "preparing") "Preparing files…" else "Connecting…")
                                         Hint(summary)
                                         Quiet("Cancel") { stopping = current.id }
@@ -613,7 +638,7 @@ class MainActivity : ComponentActivity() {
                         } else if (receiving.isNotEmpty()) {
                             val item = receiving.values.first()
                             DeviceCard {
-                                TransferBody(item.sender, item.bytes, item.total, sizeLabel(item.total), true) { stopping = item.grantId }
+                                TransferBody(item.sender, item.bytes, item.total, sizeLabel(item.total), true, item.peerId in phoneIds) { stopping = item.grantId }
                             }
                         } else if (receipt != null && current != null) {
                             ResultCard(current, onDone = { receipt = null; cancelShare() }, onReview = {
@@ -627,7 +652,7 @@ class MainActivity : ComponentActivity() {
                         } else if (pendingConfirmation != null) {
                             val pending = requireNotNull(pendingConfirmation)
                             DeviceCard {
-                                DeviceHeading(pending.name, "Verify this device")
+                                DeviceHeading(pending.name, "Verify this device", pending.deviceId in phoneIds)
                                 ScreenTitle("Do the codes match?")
                                 Hint("Compare every group on both screens.")
                                 CodeBlock(pending.code)
@@ -650,18 +675,14 @@ class MainActivity : ComponentActivity() {
                         } else if (!discoveryEnabled) {
                             if (Build.VERSION.SDK_INT < 29) Text("Sharing requires Android 10 or later.")
                             else MessageCard("Sharing paused", "This device is hidden. Resume sharing to find nearby devices.",
-                                "Resume sharing", {
-                                    restored = true
-                                    receivePrefs.edit().putBoolean("enabled", true).commit()
-                                    startForegroundService(Intent(this@MainActivity, ReceiveService::class.java))
-                                })
+                                "Resume sharing", ::toggleSharing)
                         } else if (legacy != null) {
                             MessageCard("Use legacy sharing?", "The sender is unverified and file details are hidden before approval. Compare the code on both devices.",
                                 "Use legacy sharing", { legacyDestination = null; send(legacy, legacy = true) },
                                 "Back") { legacyDestination = null }
                         } else if (pairing != null) {
                             DeviceCard {
-                                DeviceHeading(pairing?.name.orEmpty(), "Connecting…")
+                                DeviceHeading(pairing?.name.orEmpty(), "Connecting…", pairing?.isPhone == true)
                                 Hint("Keep both devices nearby.")
                                 Quiet("Cancel") {
                                     pairingControl.requestStop()
@@ -695,7 +716,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 BackHandler { closeChoice() }
                                 DeviceCard {
-                                    DeviceHeading(selected.name, null)
+                                    DeviceHeading(selected.name, null, selected.isPhone)
                                     ScreenTitle("Choose files")
                                     PickerRow("Photos and videos", true) {
                                         choosing = false
@@ -754,16 +775,28 @@ class MainActivity : ComponentActivity() {
                                     IconButton(onClick = ::refreshNearby, modifier = Modifier.background(
                                         MaterialTheme.colorScheme.surfaceVariant, CircleShape).semantics {
                                         contentDescription = "Refresh nearby devices"
-                                    }) { Text("↻", fontSize = 24.sp) }
+                                    }) {
+                                        val ink = MaterialTheme.colorScheme.onSurface
+                                        Canvas(Modifier.size(24.dp)) {
+                                            val u = size.width / 24f
+                                            drawArc(ink, 0f, 315f, false, Offset(4*u, 4*u),
+                                                androidx.compose.ui.geometry.Size(16*u, 16*u), style = Stroke(2*u))
+                                            drawLine(ink, Offset(18*u, 1*u), Offset(18*u, 7*u), 2*u)
+                                            drawLine(ink, Offset(12*u, 6*u), Offset(18*u, 6*u), 2*u)
+                                        }
+                                    }
                                 }
                                 DeviceCard(contentPadding = if (destinations.size == 1) 17.dp else 0.dp) {
                                     if (destinations.size == 1) {
                                         val mac = destinations.single()
                                         val known = mac.fingerprint in pairedPins
-                                        DeviceHeading(mac.name, if (known) null else "New device")
+                                        DeviceHeading(mac.name, if (known) null else "New device", mac.isPhone)
                                         PrimaryAction(if (known) "Choose files to send" else "Pair") { select(mac) }
                                     } else NearbyDeviceRows(destinations, ::select, pairedPins)
                                 }
+                            }
+                            if (files.isNotEmpty()) destinations.filter { it.fingerprint !in pairedPins }.forEach { peer ->
+                                Quiet("Legacy sharing… " + peer.name) { legacyDestination = peer }
                             }
                             Row(Modifier.fillMaxWidth().clickable(enabled = !scanning, onClick = ::scan).heightIn(min = 56.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -776,21 +809,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (options && !showingPrompt) SharingOptions(
-                    available = available,
-                    canToggle = pairing == null && !sending && Build.VERSION.SDK_INT >= 29,
+                    phoneIds = phoneIds,
                     peers = verifiedDevices,
                     clipboardPeer = clipboardPeer,
                     onClipboard = ::selectClipboard,
-                    legacy = if (!sending && files.isNotEmpty()) destinations.filter {
-                        verifiedStore.knownAt(it.fingerprint) == null
-                    } else emptyList(),
-                    onToggle = {
-                        val enabled = !available
-                        receivePrefs.edit().putBoolean("enabled", enabled).commit()
-                        val service = Intent(this@MainActivity, ReceiveService::class.java)
-                        if (enabled) startForegroundService(service) else stopService(service)
-                    },
-                    onLegacy = { legacyDestination = it },
                     onForget = ::forgetDevice,
                     onClose = { options = false },
                 )
@@ -827,7 +849,7 @@ private fun SelectionSummary(files: List<Uri>, destination: NearbyMacs.Mac? = nu
             }
         }
         details = rows
-        if (detailed) {
+        if (detailed && files.size == 1) {
             photo = files.size == 1 && withContext(Dispatchers.IO) {
                 runCatching { resolver.getType(first)?.startsWith("image/") == true }.getOrDefault(false)
             }
@@ -845,21 +867,39 @@ private fun SelectionSummary(files: List<Uri>, destination: NearbyMacs.Mac? = nu
     } else if (large != null) {
         MessageCard("File too large", "${large.first} exceeds the 1 GiB limit. Choose a smaller file.",
             "Choose files", onChoose, "Back", onBack)
+    } else if (files.size > 10_000 || details.sumOf { it.second ?: 0L } > 10_737_418_240L) {
+        MessageCard("Selection too large", "Choose up to 10,000 files totaling at most 10 GiB (10.74 GB).",
+            "Change selection", onChoose, "Back", onBack)
     } else DeviceCard {
-        DeviceHeading(destination.name, null)
+        var expanded by remember(files) { mutableStateOf(false) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(destination.name, fontWeight = FontWeight.SemiBold)
+                VerifiedBadge()
+            }
+            Button(onClick = onSend, enabled = details.size == files.size) {
+                Text(if (photo) "Send photo" else "Send " + fileCount(files.size))
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onBack) { Text("Back") }
+            TextButton(onClick = onChoose) { Text("Change selection") }
+        }
+        androidx.compose.material3.HorizontalDivider()
         preview?.let {
             Image(it, null, Modifier.fillMaxWidth().heightIn(min = 92.dp, max = 92.dp).clip(RoundedCornerShape(14.dp)),
                 contentScale = ContentScale.Crop)
         }
-        Hint(summary)
-        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 245.dp)) {
+        if (files.size > 1) TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+            Text(summary, Modifier.weight(1f))
+            Text(if (expanded) "Hide" else "Show")
+        }
+        if (expanded || files.size == 1) androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 245.dp)) {
             items(details.size) { index ->
                 val (name, bytes) = details[index]
                 FileRow(name, bytes?.let { size(it) }.orEmpty())
             }
         }
-        if (details.size == files.size) PrimaryAction(if (photo) "Send photo" else "Send " + fileCount(files.size), onSend)
-        Quiet("Change selection", onChoose)
     }
 }
 
@@ -889,7 +929,7 @@ private fun NearbyDeviceRows(
             ListItem(
                 headlineContent = { Text(mac.name, fontWeight = FontWeight.SemiBold) },
                 supportingContent = { if (mac.fingerprint in verifiedPins) VerifiedBadge() else Text("New device") },
-                leadingContent = { DeviceGlyph() },
+                leadingContent = { DeviceGlyph(mac.isPhone) },
                 trailingContent = {
                     if (mac.fingerprint in verifiedPins) Text("›", fontSize = 22.sp)
                     else Text("Pair", fontWeight = FontWeight.Bold)
@@ -922,10 +962,18 @@ private fun PairingGlyph() {
 }
 
 @Composable
-internal fun DeviceGlyph() {
+internal fun DeviceGlyph(isPhone: Boolean = false) {
     val ink = MaterialTheme.colorScheme.onSurface
     Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(44.dp)) {
+            if (isPhone) {
+                val u = size.width / 44f
+                drawRoundRect(ink, Offset(12*u, 3*u), androidx.compose.ui.geometry.Size(20*u, 38*u),
+                    CornerRadius(4*u), style = Stroke(1.7f*u))
+                drawRoundRect(ink, Offset(19*u, 5*u), androidx.compose.ui.geometry.Size(6*u, 2*u), CornerRadius(u))
+                drawLine(ink, Offset(18*u, 38*u), Offset(26*u, 38*u), 1.5f*u)
+                return@Canvas
+            }
             drawRoundRect(ink, Offset(size.width * .14f, size.height * .17f),
                 size.copy(width = size.width * .72f, height = size.height * .53f),
                 CornerRadius(2.dp.toPx()), style = Stroke(1.5.dp.toPx()))
@@ -976,10 +1024,10 @@ internal fun PrimaryAction(label: String, action: () -> Unit) {
 }
 
 @Composable
-internal fun DeviceHeading(name: String, detail: String?) {
+internal fun DeviceHeading(name: String, detail: String?, isPhone: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        DeviceGlyph()
+        DeviceGlyph(isPhone)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             if (detail == null) VerifiedBadge() else Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1030,7 +1078,7 @@ private fun PickerRow(label: String, photo: Boolean, action: () -> Unit) {
 
 
 @Composable
-internal fun TransferRoute(incoming: Boolean = false) {
+internal fun TransferRoute(incoming: Boolean = false, isPhone: Boolean = false) {
     val ink = MaterialTheme.colorScheme.onSurface
     Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
         Canvas(Modifier.size(42.dp)) {
@@ -1039,6 +1087,6 @@ internal fun TransferRoute(incoming: Boolean = false) {
             drawCircle(ink, 1.dp.toPx(), Offset(center.x, size.height * .88f))
         }
         Text(if (incoming) "··· ← ···" else "··· → ···", fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        DeviceGlyph()
+        DeviceGlyph(isPhone)
     }
 }
