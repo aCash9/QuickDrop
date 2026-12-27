@@ -155,8 +155,12 @@ extension ReceivePanel {
             do {
                 try batch.checkRetention()
                 guard identity.deviceId == batch.senderId else { throw TrustWire.Failure.revoked }
-                let manifest = try batch.manifest
-                try await uploader.requireManifestSupport()
+                let supportsStream = try await uploader.requireManifestSupport()
+                let streaming = StreamingOffer.enabled && supportsStream
+                guard batch.streamTags == nil || streaming else { throw PhoneUpload.UploadError.unsupported }
+                if !streaming || (batch.receiverKey != nil && batch.streamTags == nil) {
+                    _ = try TransferManifest(batch.files.map(\.object), hash: batch.manifestHash)
+                }
                 _ = try await uploader.pair(identity: identity, store: trustStore, peerName: phone.id) { name, code in
                     await self.confirmIdentity(name: name, code: code)
                 }
@@ -164,12 +168,16 @@ extension ReceivePanel {
                 guard let session = uploader.authenticated, let current = outgoingBatch,
                       current.receiverKey == nil || current.receiverKey == session.receiverKey else { throw TrustWire.Failure.revoked }
                 var bound = current
+                if streaming && bound.receiverKey == nil {
+                    bound.streamTags = try bound.files.map { _ in try TrustWire.random() }
+                }
+                let manifest = try bound.manifest
                 bound.receiverKey = session.receiverKey
                 try saveOutgoing(bound)
                 let revision = trustStore.revision
                 // A previous process may have left an unfinished grant alive. Revoke it with
                 // fresh proof before requesting new consent for the same immutable transfer.
-                try await uploader.cancel(transferId: batch.transferId, identity: identity)
+                if !manifest.streaming { try await uploader.cancel(transferId: batch.transferId, identity: identity) }
                 try Task.checkCancellation()
                 sendStatus = "Waiting for approval…"
                 let grant = try await uploader.offer(manifest: manifest, transferId: batch.transferId, identity: identity)
@@ -189,8 +197,10 @@ extension ReceivePanel {
                     let access = source.startAccessingSecurityScopedResource()
                     defer { if access { source.stopAccessingSecurityScopedResource() } }
                     sendStatus = "Preparing…"
-                    let validation = Task.detached { try TransferManifest.validateSource(source, against: file) }
-                    try await withTaskCancellationHandler { try await validation.value } onCancel: { validation.cancel() }
+                    if !manifest.streaming {
+                        let validation = Task.detached { try TransferManifest.validateSource(source, against: file) }
+                        try await withTaskCancellationHandler { try await validation.value } onCancel: { validation.cancel() }
+                    }
                     try Task.checkCancellation()
                     sendStatus = "Sending…"
                     updateProgress()
@@ -233,7 +243,7 @@ extension ReceivePanel {
                 else if case PhoneUpload.UploadError.rejected(409) = error { sendStatus = "Phone busy or unavailable. Try again shortly." }
                 else if case PhoneUpload.UploadError.rejected(403) = error { sendStatus = "Declined or timed out." }
                 else { sendStatus = "Couldn’t finish sending. Check the receiving device." }
-                if let current = outgoingBatch, !current.complete {
+                if let current = outgoingBatch, !current.complete, current.streamTags == nil {
                     // Independent task can revoke while the failed/cancelled file task unwinds.
                     Task { try? await uploader.cancel(transferId: current.transferId, identity: identity) }
                 }

@@ -4,6 +4,12 @@ import Network
 
 @main
 struct ConsentTests {
+    final class ProgressLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var events: [ManifestReceiver.Progress?] = []
+        func add(_ value: ManifestReceiver.Progress?) { lock.withLock { events.append(value) } }
+        var snapshot: [ManifestReceiver.Progress?] { lock.withLock { events } }
+    }
     static var checks = 0
     static func check(_ value: Bool, _ message: String) {
         precondition(value, message); checks += 1
@@ -152,6 +158,36 @@ struct ConsentTests {
         check(saved[manifest.files[0].fileId] == receipt, "saved receipt survives failed discovery probes")
         check(try Data(contentsOf: rig.root.appendingPathComponent("probe.txt")) == bytes, "loopback payload matches")
         try await expectCount(0)
+        if StreamingOffer.enabled {
+            check(try await client.requireManifestSupport(), "stream capability advertised")
+            let source = folder.appendingPathComponent("chunks.bin")
+            let large = ProcessInfo.processInfo.environment["QUICKDROP_LARGE_TEST"] == "1"
+            let size = large ? 1_073_741_867 : 1_048_619
+            let tail = Data(repeating: 37, count: 43)
+            try Data().write(to: source)
+            let output = try FileHandle(forWritingTo: source)
+            try output.seek(toOffset: UInt64(size - tail.count))
+            try output.write(contentsOf: tail)
+            try output.close()
+            let stream = try TransferManifest(local: TransferManifest.prepare([source], localStream: true), tags: [TrustWire.random()])
+            let transfer = try TrustWire.random()
+            let token = try await client.offer(manifest: stream, transferId: transfer, identity: rig.sender)
+            let log = ProgressLog()
+            engine.onProgress = { log.add($0) }
+            let result = try await client.send(file: source, metadata: stream.files[0], manifest: stream,
+                                               transferId: transfer, grantId: token, identity: rig.sender)
+            let updates = log.snapshot
+            let active = updates.compactMap { $0 }
+            check(active.first?.bytes == 1_048_576 && active.last?.bytes == Int64(size), "committed chunk progress")
+            check(active.allSatisfy { $0.grantId == token && $0.name == "chunks.bin" && $0.total == size }, "progress belongs to approved file")
+            check(updates.count == active.count + 1 && updates.last! == nil, "clear receiver progress after publication")
+            let page = try await client.savedReceipts(manifest: stream, transferId: transfer, start: 0, identity: rig.sender)
+            check(page[stream.files[0].fileId] == result, "stream receipt recovered over pinned HTTPS")
+            let copy = try TransferManifest.prepare([rig.root.appendingPathComponent("chunks.bin")], localStream: true)
+            check(copy.total == size && copy.files[0].digest == stream.files[0].digest, "stream bytes match")
+            print("Streaming loopback passed with \(size) bytes and signed receipt recovery")
+            try await expectCount(0)
+        }
         var sockets: [Int32] = []
         defer { sockets.forEach { close($0) } }
         for count in 1...8 {
@@ -199,6 +235,53 @@ struct ConsentTests {
                 let manifest = try TransferManifest(files, hash: hash)
                 check(!manifest.files.isEmpty, "shared manifest fixture")
             }
+        }
+        do {
+            let rig = try Rig()
+            let transfer = try TrustWire.random()
+            let stream = try TransferManifest(local: manifest(), tags: [TrustWire.random()])
+            let file = stream.files[0]
+            func request(_ op: String, _ extra: [String: Any]) throws -> Data {
+                var fields: [String: Any] = ["sessionId": rig.sessionId, "transferId": transfer, "manifestHash": stream.hash]
+                fields.merge(extra) { _, new in new }
+                return try rig.signed(op, fields)
+            }
+            func approveStream() throws -> String {
+                let proof = try request("stream-offers", ["mode": StreamingOffer.mode, "files": stream.streamFiles])
+                let offer = try rig.engine.begin(proof, streaming: true)
+                let result = try rig.engine.finish(offer, decision: "accepted")
+                return try StreamingControl.approved.open(result.1, key: rig.receiver.publicKey)["grantId"] as! String
+            }
+            func status() throws -> [String: Any] {
+                let proof = try request("stream-status", ["requestId": TrustWire.random(), "fileId": file.fileId])
+                let reply = try rig.engine.stream(proof, operation: "stream-status")
+                return try StreamingControl.statusReply.open(reply.1, key: rig.receiver.publicKey)
+            }
+            let token = try approveStream()
+            let initial = try status()
+            let bytes = Data("orig".utf8)
+            let proof = try request("stream-chunks", ["grantId": token, "offset": 0, "fileId": file.fileId,
+                "checkpointId": initial["checkpointId"]!, "chunkDigest": TrustWire.hash(bytes), "length": bytes.count])
+            _ = try rig.engine.stream(proof, operation: "stream-chunks", length: bytes.count) { bytes }
+            try rig.pair()
+            check(try approveStream() != token, "fresh streaming approval")
+            check(try TransferManifest.integer(status()["offset"]) == 4, "retry retains staged prefix")
+            rejects("old streaming grant") {
+                _ = try rig.engine.stream(proof, operation: "stream-chunks", length: bytes.count) { fatalError("read stale request") }
+            }
+            let cancel = try rig.signed("cancel", ["sessionId": rig.sessionId, "transferId": transfer])
+            _ = try rig.engine.control(cancel, operation: "cancel")
+            let freshToken = try approveStream()
+            let reset = try status()
+            check(try TransferManifest.integer(reset["offset"]) == 0, "cancel deletes staged prefix")
+            check(reset["checkpointId"] as? String != initial["checkpointId"] as? String, "cancel rotates checkpoint")
+            let freshChunk = try request("stream-chunks", ["grantId": freshToken, "offset": 0, "fileId": file.fileId,
+                "checkpointId": reset["checkpointId"]!, "chunkDigest": TrustWire.hash(bytes), "length": bytes.count])
+            _ = try rig.engine.stream(freshChunk, operation: "stream-chunks", length: bytes.count) { bytes }
+            let cancellations = ProgressLog()
+            rig.engine.onSenderCancelled = { _ in cancellations.add(nil) }
+            for _ in 0..<2 { _ = try rig.engine.control(cancel, operation: "cancel") }
+            check(cancellations.snapshot.count == 1, "remote cancellation shown once for active stream")
         }
         let decision = ConsentDecision()
         let waiter = Task { await decision.value() }

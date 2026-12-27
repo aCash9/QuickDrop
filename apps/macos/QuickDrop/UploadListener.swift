@@ -160,7 +160,9 @@ final class UploadListener {
             let v2Hello = lines.first == "POST /v2/hello HTTP/1.1"
             let v2Authenticate = lines.first == "POST /v2/authenticate HTTP/1.1"
             let operation = lines.first?.split(separator: " ").dropFirst().first.map(String.init) ?? ""
-            let v2Transfer = ["/v2/offers", "/v2/files", "/v2/receipts", "/v2/cancel"].contains(operation) && lines.first == "POST \(operation) HTTP/1.1"
+            let streamPaths = ["/v2/stream-offers", "/v2/stream-chunks", "/v2/stream-status", "/v2/stream-receipts", "/v2/stream-finish"]
+            let streaming = StreamingOffer.enabled && streamPaths.contains(operation)
+            let v2Transfer = (streaming || ["/v2/offers", "/v2/files", "/v2/receipts", "/v2/cancel"].contains(operation)) && lines.first == "POST \(operation) HTTP/1.1"
             #if os(macOS)
             let clipboardHello = lines.first == "POST /v2/clipboard-hello HTTP/1.1"
             let clipboard = lines.first == "POST /v2/clipboard HTTP/1.1"
@@ -211,7 +213,7 @@ final class UploadListener {
             if capabilities {
                 guard manifests != nil else { response = "426 Upgrade Required"; throw Failure.request }
                 response = "200 OK"
-                responseBody = try TrustWire.canonical(["features": ["mutual-p256", "manifest", "receipts"], "versions": [2]])
+                responseBody = try TrustWire.canonical(["features": ["mutual-p256", "manifest", "receipts"] + (StreamingOffer.enabled ? [StreamingOffer.mode] : []), "versions": [2]])
                 responseHeaders = "Content-Type: application/json\r\n"
                 throw Failure.request
             }
@@ -223,7 +225,23 @@ final class UploadListener {
                 guard body.count <= length else { throw Failure.request }
                 var authenticated: MacTrustHandshake.Session?
                 do {
-                    if op == "files" {
+                    if streaming {
+                        guard fields["content-encoding"] == nil, fields["trailer"] == nil,
+                              fields["content-length"] == String(length) else { throw Failure.request }
+                    }
+                    if op == "stream-chunks" {
+                        guard (1...1_048_576).contains(length), fields["content-type"] == "application/octet-stream",
+                              let encoded = fields["quickdrop-proof"], encoded.count <= 12000 else { throw Failure.request }
+                        let proof = try TrustWire.decode(encoded)
+                        authenticated = try manifests.session(proof, operation: op).0
+                        let result = try manifests.stream(proof, operation: op, length: Int(length)) {
+                            while body.count < length {
+                                body.append(try self.read(connection, maximum: min(65536, Int(length) - body.count), deadline: deadline))
+                            }
+                            return body
+                        }
+                        response = Self.status(result.0); responseBody = result.1
+                    } else if op == "files" {
                         guard length <= 1_073_741_824, fields["content-type"] == "application/octet-stream",
                               let encoded = fields["quickdrop-proof"], encoded.count <= 12000 else { throw Failure.request }
                         let proof = try TrustWire.decode(encoded)
@@ -243,8 +261,8 @@ final class UploadListener {
                         guard (1...4_194_304).contains(length) else { throw Failure.request }
                         while body.count < length { body.append(try read(connection, maximum: Int(min(65536, length - Int64(body.count))), deadline: deadline)) }
                         authenticated = try manifests.session(body, operation: op).0
-                        if op == "offers" {
-                            let offer = try manifests.begin(body)
+                        if op == "offers" || op == "stream-offers" {
+                            let offer = try manifests.begin(body, streaming: streaming)
                             DispatchQueue.main.async { self.presentManifest?(offer.consent) }
                             Task {
                                 let timer = Task {
@@ -265,8 +283,14 @@ final class UploadListener {
                             }
                             return
                         }
-                        responseBody = try manifests.control(body, operation: op)
-                        response = "200 OK"
+                        if streaming {
+                            let result = try manifests.stream(body, operation: op)
+                            response = Self.status(result.0); responseBody = result.1
+                            if let url = result.2 { saved(url) }
+                        } else {
+                            responseBody = try manifests.control(body, operation: op)
+                            response = "200 OK"
+                        }
                     }
                     responseHeaders = "Content-Type: application/json\r\n"
                 } catch {

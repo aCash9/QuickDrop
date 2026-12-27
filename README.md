@@ -41,6 +41,8 @@ QuickDrop remembers verified devices. Each batch still needs approval. Each file
 
 *The illustrated demo shows file sharing and Clipboard Sync using a physical Android phone, an iPhone simulator and native Mac panels with sample data.*
 
+In the Mac development build, select **Minimize** during a transfer to show compact progress. Select the progress strip to reopen the transfer details. In the Android development build, open **Paired devices** and tap the red trash icon beside a device to review and confirm removal.
+
 ## Sync your clipboard
 
 Requires QuickDrop 1.1.0 or later on both devices.
@@ -179,7 +181,7 @@ sh apps/macos/Tests/run-consent.sh
 sh apps/macos/Tests/run-lifecycle.sh
 ```
 
-On macOS 15 or later, the consent suite also runs a local TLS receiver on a temporary loopback port with a disposable certificate. It checks that failed discovery connections and an idle handshake release capacity, then verifies a paired transfer and its saved receipt. Allow at least 15 seconds for the timeout test.
+On macOS 15 or later, the consent suite also runs a local TLS receiver on a temporary loopback port with a disposable certificate. It checks that failed discovery connections and an idle handshake release capacity, then verifies a paired transfer and its saved receipt. On Mac, the suite also sends a two-chunk file over pinned HTTPS and checks its receipt page. Set `QUICKDROP_LARGE_TEST=1` to test a file 43 bytes over 1 GiB instead. Allow at least 15 seconds for the timeout test and additional time and disk space for the larger file.
 
 Verify discovery, pairing and transfers on real devices before releasing. Leave QuickDrop open on an unlocked iPhone for at least five minutes with Mac and Android discovery active, then check that both peers can still send to it.
 
@@ -196,7 +198,24 @@ Verify discovery, pairing and transfers on real devices before releasing. Leave 
 
 ### 1.3.0 · Larger transfers
 
-Target larger individual files and batches with the negotiated streaming extension covered by the [protocol tests](protocol/tests/test_streaming_contract.py). Its proposed ceilings are 64 GiB per file and 128 GiB per batch, subject to storage and receiver limits. Start with Mac ↔ Android and validate iPhone support separately. Preserve existing limits for older peers. Test a 12 GB batch, interrupted transfers, cancellation, low storage and duplicate prevention before release.
+Starting in 1.3.0, Mac and Android can negotiate [resumable transfers](protocol/tests/test_streaming_contract.py). The sender checks each signed 1 MiB chunk acknowledgment and confirms delivery with a saved receipt. Older peers and iPhone keep their existing limits.
+
+<details>
+<summary>Test resumable transfers between Mac and Android</summary>
+
+Install 1.3.0 on both Mac and Android. Pair the devices, then use the verified send flow. Both receivers must advertise `stream-offset-v1` for testing in both directions.
+
+This version reads each source first to record its size and SHA-256 digest. Choose files that can be reopened. The protocol allows up to 64 GiB per file and 128 GiB per batch, subject to free space and session expiry. Android may need space for both the staged file and the Downloads copy.
+
+During a transfer, both devices show progress. Choose **Minimize** to keep it running and use the transfer arrows or progress strip to reopen it. On Mac, click the menu bar icon again to hide the panel while the transfer continues. The receiver counts committed chunks and waits for the save to finish before showing completion.
+
+In these builds, expand the file summary to inspect names and sizes. Open **••• → Paired devices** and use the menu beside a device to forget it. On Android, swipe down or use Back to dismiss the sheet.
+
+After a connection loss, retry the same transfer and accept the new request. QuickDrop checks saved receipts first and verifies the staged prefix against the source before sending the remaining bytes. When Android or Mac receives a cancellation from the sender during a resumable transfer, it shows **Transfer cancelled**. Explicit cancellation can clear unfinished staging. Check Downloads before starting a separate transfer if the final outcome is uncertain.
+
+Before release, test files larger than 1 GiB, a 12 GB batch, interrupted transfers, cancellation, low storage and duplicate prevention on physical devices. Single-pass sources of unknown length and iPhone streaming remain future work.
+
+</details>
 
 ## License
 

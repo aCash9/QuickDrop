@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
     private val receivePrefs by lazy { getSharedPreferences("receive", MODE_PRIVATE) }
 
     private var selectedPin by mutableStateOf<String?>(null)
-    private var emptySelection by mutableStateOf(false)
+    private var choosing by mutableStateOf(false)
     private var files by mutableStateOf<List<Uri>>(emptyList())
     private var linkedMac by mutableStateOf<NearbyMacs.Mac?>(null)
     private var linkError by mutableStateOf(false)
@@ -128,10 +128,10 @@ class MainActivity : ComponentActivity() {
         } }
     }
     private val photos = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
-        if (it.isNotEmpty()) files = it.distinct() else if (files.isEmpty()) emptySelection = true
+        if (it.isNotEmpty()) files = it.distinct() else if (files.isEmpty()) choosing = true
     }
     private val documents = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
-        if (it.isNotEmpty()) files = it.distinct() else if (files.isEmpty()) emptySelection = true
+        if (it.isNotEmpty()) files = it.distinct() else if (files.isEmpty()) choosing = true
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -155,7 +155,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadIntent(intent: Intent) {
-        emptySelection = false
+        choosing = false
         selectedPin = null
         if (intent.action == Intent.ACTION_VIEW) {
             readPairingLink(intent.data)
@@ -216,7 +216,7 @@ class MainActivity : ComponentActivity() {
                 val transferMeter by SendService.meter.collectAsState()
                 val transferError by SendService.error.collectAsState()
                 val serviceComparison by SendService.comparison.collectAsState()
-                var choosing by remember { mutableStateOf(false) }
+
                 var stopping by remember { mutableStateOf<String?>(null) }
                 val clipboard = remember { ClipboardSync(this@MainActivity) }
                 var clipboardPeer by remember { mutableStateOf(clipboard.peer) }
@@ -247,8 +247,9 @@ class MainActivity : ComponentActivity() {
                 val receiveIssue by ReceiveService.receiveIssue.collectAsState()
                 val savedName by ReceiveService.savedName.collectAsState()
                 val savedCount by ReceiveService.savedCount.collectAsState()
-                LaunchedEffect(savedCount) {
-                    if (savedCount > 0) {
+                val batch by ReceiveService.savedBatch.collectAsState()
+                LaunchedEffect(savedCount, receiving.isEmpty()) {
+                    if (savedCount > 0 && receiving.isEmpty()) {
                         delay(8000)
                         ReceiveService.savedCount.compareAndSet(savedCount, 0)
                     }
@@ -517,7 +518,6 @@ class MainActivity : ComponentActivity() {
                 fun leaveSelection() {
                     selectedPin = null
                     choosing = false
-                    emptySelection = false
                 }
                 fun cancelShare() {
                     leaveSelection()
@@ -534,7 +534,14 @@ class MainActivity : ComponentActivity() {
                 fun scan() { scanPairingCode { refreshNearby() } }
                 val alertOff = Build.VERSION.SDK_INT >= 33 && onScreen && !notificationsDismissed &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                val home = receiveIssue == null && pendingConfirmation == null && !sending && receiving.isEmpty() && !showingPrompt && receipt == null && savedCount == 0 &&
+                val incomingProgress = receiving.values.firstOrNull()
+                val activeId = if (sending) transfer?.id else incomingProgress?.grantId
+                var mini by remember(activeId) { mutableStateOf(false) }
+                val canMinimize = activeId != null && !showingPrompt && stopping == null &&
+                    (!sending || transfer?.state == "sending")
+                val collapsed = mini && canMinimize
+                if (canMinimize && !collapsed) BackHandler { mini = true }
+                val home = receiveIssue == null && pendingConfirmation == null && (collapsed || (!sending && receiving.isEmpty())) && !showingPrompt && receipt == null && (collapsed || savedCount == 0) &&
                     pairing == null && pairError == null && notice == null && !choosing && selectedPin == null &&
                     legacyDestination == null && Build.VERSION.SDK_INT >= 29 && !linkError && !scanError && !alertOff
                 fun toggleSharing() {
@@ -558,7 +565,11 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("QuickDrop", Modifier.weight(1f), fontFamily = FontFamily.Serif, fontSize = 36.sp, letterSpacing = (-1.8).sp)
-                            if (home) IconButton(onClick = ::toggleSharing, modifier = Modifier
+                            if (canMinimize) IconButton(onClick = { mini = !mini }, modifier = Modifier
+                                .background(Color(0x2884BFFF), CircleShape).semantics { contentDescription = "Current transfer" }) {
+                                Text("⇅", fontSize = 24.sp, color = if (isSystemInDarkTheme()) Color(0xFF8EC5FF) else Color(0xFF165CB5))
+                            }
+                            if (home && !sending) IconButton(onClick = ::toggleSharing, modifier = Modifier
                                 .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
                                 .semantics { contentDescription = if (available) "Pause sharing" else "Resume sharing" }) {
                                 val ink = MaterialTheme.colorScheme.onSurface
@@ -577,6 +588,19 @@ class MainActivity : ComponentActivity() {
                                 val ink = MaterialTheme.colorScheme.onSurface
                                 Canvas(Modifier.size(24.dp)) {
                                     for (offset in -1..1) drawCircle(ink, 1.8.dp.toPx(), center + Offset(offset * 7.dp.toPx(), 0f))
+                                }
+                            }
+                        }
+                        if (collapsed) {
+                            val amount = if (sending) transferMeter.bytes else incomingProgress?.bytes ?: 0L
+                            val total = if (sending) transferMeter.total else incomingProgress?.total ?: 0L
+                            val label = if (sending) "Sending to ${transfer?.destination}" else "Receiving from ${incomingProgress?.sender}"
+                            Surface(onClick = { mini = false }, shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(label + if (total > 0) " · ${amount * 100 / total}%" else "")
+                                    androidx.compose.material3.LinearProgressIndicator(progress = { amount.toFloat() / total.coerceAtLeast(1) },
+                                        modifier = Modifier.fillMaxWidth())
                                 }
                             }
                         }
@@ -611,7 +635,7 @@ class MainActivity : ComponentActivity() {
                                 if (stoppingItem != null) Thread({ stoppingItem.stop() }, "Stop incoming transfer").start()
                                 else startService(Intent(this@MainActivity, SendService::class.java).setAction(SendService.CANCEL))
                             }
-                        } else if (sending && current != null) {
+                        } else if (sending && current != null && !collapsed) {
                             val uploading = current.state == "sending"
                             val waiting = current.state == "waiting" && (current.legacy || current.offeredAt != 0L)
                             val count = current.sources.size
@@ -619,7 +643,9 @@ class MainActivity : ComponentActivity() {
                             DeviceCard {
                                 when {
                                     uploading -> TransferBody(current.destination, transferMeter.bytes, transferMeter.total,
-                                        if (current.legacy) "Legacy sharing · Unverified" else summary, false, isPhone(current.pin)) { stopping = current.id }
+                                        if (current.legacy) "Legacy sharing · Unverified" else current.files.firstOrNull { it.fileId == current.activeFileId }?.let {
+                                            "${current.receipts.size + 1} of $count · ${it.displayName}"
+                                        } ?: summary, false, isPhone(current.pin), transferMeter.bytesPerSecond, { mini = true }) { stopping = current.id }
                                     waiting -> {
                                         TransferRoute(isPhone = isPhone(current.pin))
                                         ScreenTitle("Waiting for approval")
@@ -635,10 +661,12 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                        } else if (receiving.isNotEmpty()) {
+                        } else if (receiving.isNotEmpty() && !collapsed) {
                             val item = receiving.values.first()
                             DeviceCard {
-                                TransferBody(item.sender, item.bytes, item.total, sizeLabel(item.total), true, item.peerId in phoneIds) { stopping = item.grantId }
+                                TransferBody(item.sender, item.bytes, item.total,
+                                    if (item.count > 0) "${item.index} of ${item.count} · ${item.fileName}" else sizeLabel(item.total),
+                                    true, item.peerId in phoneIds, item.speed, { mini = true }) { stopping = item.grantId }
                             }
                         } else if (receipt != null && current != null) {
                             ResultCard(current, onDone = { receipt = null; cancelShare() }, onReview = {
@@ -666,12 +694,27 @@ class MainActivity : ComponentActivity() {
                             MessageCard(issue.first, issue.second, "Done", {
                                 ReceiveService.receiveIssue.compareAndSet(issue, null)
                             })
-                        } else if (savedCount > 0 && files.isEmpty() && pairing == null && !choosing) {
-                            MessageCard("Saved to Downloads", savedName?.let { "Saved as $it to keep both copies." } ?: fileCount(savedCount), "Open Downloads", {
+                        } else if (!collapsed && savedCount > 0 && files.isEmpty() && pairing == null && !choosing) {
+                            val saved = batch
+                            fun done() { ReceiveService.savedCount.compareAndSet(savedCount, 0) }
+                            BackHandler { done() }
+                            DeviceCard {
+                                ScreenTitle("Saved to Downloads")
+                                if (saved != null && saved.second.size == savedCount) {
+                                    Hint("From ${saved.first}")
+                                    var expanded by remember(saved) { mutableStateOf(false) }
+                                    FileSummary(fileCount(savedCount) + " · " + sizeLabel(saved.second.sumOf { it.maxSize }), expanded) { expanded = !expanded }
+                                    if (expanded) androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 245.dp)) {
+                                        items(savedCount) { i -> FileRow(saved.second[i].name, sizeLabel(saved.second[i].maxSize)) }
+                                    }
+                                } else Hint(fileCount(savedCount))
+                                savedName?.let { Hint("Saved as $it to keep both copies.") }
+                                ActionPair("Done", ::done, "Open Downloads", {
                                     runCatching { startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)) }
                                         .onFailure { android.widget.Toast.makeText(this@MainActivity,
                                             "Open Downloads in Files.", android.widget.Toast.LENGTH_SHORT).show() }
-                            }, "Done") { ReceiveService.savedCount.compareAndSet(savedCount, 0) }
+                                })
+                            }
                         } else if (!discoveryEnabled) {
                             if (Build.VERSION.SDK_INT < 29) Text("Sharing requires Android 10 or later.")
                             else MessageCard("Sharing paused", "This device is hidden. Resume sharing to find nearby devices.",
@@ -701,9 +744,6 @@ class MainActivity : ComponentActivity() {
                         } else if (scanError || linkError) {
                             MessageCard("Can’t read this code", "Scan a fresh QuickDrop code from your Mac.",
                                 "Scan again", ::scan, "Back") { scanError = false; linkError = false }
-                        } else if (emptySelection) {
-                            MessageCard("No files selected", "Choose photos or files to send to ${selected?.name ?: "your Mac"}.",
-                                "Choose files", { emptySelection = false; choosing = true }, "Back", ::leaveSelection)
                         } else if (selectedPin != null && (choosing || files.isNotEmpty())) {
                             if (selected == null) {
                                 if (searchingNearby) SearchScreen("Reconnecting…", "Refresh", ::refreshNearby)
@@ -755,6 +795,8 @@ class MainActivity : ComponentActivity() {
                                     if (!offline) startForegroundService(Intent(this@MainActivity, ReceiveService::class.java))
                                     refreshNearby()
                                 })
+                        } else if (collapsed && sending) {
+                            Hint("Your transfer is running. Tap the progress bar for details.")
                         } else if (files.isNotEmpty() && destinations.isNotEmpty()) {
                             DeviceCard {
                                 ScreenTitle("Send to")
@@ -861,45 +903,36 @@ private fun SelectionSummary(files: List<Uri>, destination: NearbyMacs.Mac? = nu
     fun size(n: Long) = android.text.format.Formatter.formatShortFileSize(context, n)
     val summary = fileCount(files.size) + if (details.isNotEmpty() && details.all { it.second != null })
         " · ${size(details.sumOf { it.second ?: 0L })}" else ""
-    val large = details.firstOrNull { (it.second ?: 0L) > 1_073_741_824L }
+    val fileLimit = 64
+    val batchLimit = 128
+    val large = details.firstOrNull { (it.second ?: 0L) > fileLimit * 1_073_741_824L }
     if (destination == null) {
         Hint(summary)
     } else if (large != null) {
-        MessageCard("File too large", "${large.first} exceeds the 1 GiB limit. Choose a smaller file.",
+        MessageCard("File too large", "${large.first} exceeds the $fileLimit GiB limit. Choose a smaller file.",
             "Choose files", onChoose, "Back", onBack)
-    } else if (files.size > 10_000 || details.sumOf { it.second ?: 0L } > 10_737_418_240L) {
-        MessageCard("Selection too large", "Choose up to 10,000 files totaling at most 10 GiB (10.74 GB).",
+    } else if (files.size > 10_000 || details.sumOf { it.second ?: 0L } > batchLimit * 1_073_741_824L) {
+        MessageCard("Selection too large", "Choose up to 10,000 files totaling at most $batchLimit GiB.",
             "Change selection", onChoose, "Back", onBack)
     } else DeviceCard {
         var expanded by remember(files) { mutableStateOf(false) }
+        DeviceHeading(destination.name, null, destination.isPhone)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(destination.name, fontWeight = FontWeight.SemiBold)
-                VerifiedBadge()
-            }
-            Button(onClick = onSend, enabled = details.size == files.size) {
-                Text(if (photo) "Send photo" else "Send " + fileCount(files.size))
-            }
+            Box(Modifier.weight(1f)) { ScreenTitle("Selected files") }
+            androidx.compose.material3.FilledTonalButton(onClick = onChoose) { Text("Edit") }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onBack) { Text("Back") }
-            TextButton(onClick = onChoose) { Text("Change selection") }
-        }
-        androidx.compose.material3.HorizontalDivider()
         preview?.let {
             Image(it, null, Modifier.fillMaxWidth().heightIn(min = 92.dp, max = 92.dp).clip(RoundedCornerShape(14.dp)),
                 contentScale = ContentScale.Crop)
         }
-        if (files.size > 1) TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
-            Text(summary, Modifier.weight(1f))
-            Text(if (expanded) "Hide" else "Show")
-        }
+        if (files.size > 1) FileSummary(summary, expanded) { expanded = !expanded }
         if (expanded || files.size == 1) androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 245.dp)) {
             items(details.size) { index ->
                 val (name, bytes) = details[index]
                 FileRow(name, bytes?.let { size(it) }.orEmpty())
             }
         }
+        ActionPair("Back", onBack, if (photo) "Send photo" else "Send " + fileCount(files.size), onSend, details.size == files.size)
     }
 }
 

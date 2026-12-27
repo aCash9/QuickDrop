@@ -20,10 +20,7 @@ struct ReceivedFileStore {
         publish: (URL, URL) throws -> Void = { try FileManager.default.linkItem(at: $0, to: $1) },
         nextChunk: () throws -> Data?
     ) throws -> URL {
-        guard !name.isEmpty, name != ".", name != "..",
-              !name.contains("/"), !name.contains("\\"), !name.contains("\0") else {
-            throw SaveError.invalidName
-        }
+        try Self.validateName(name)
         guard expectedSize >= 0 else { throw SaveError.sizeMismatch }
 
         let manager = FileManager.default
@@ -50,6 +47,19 @@ struct ReceivedFileStore {
         try output.synchronize()
         try output.close()
 
+        return try publishVerified(partial, named: name, beforePublish: beforePublish,
+                                   validate: { try validateWrite(0) }, publish: publish)
+    }
+
+    /// Publishes a private staged file after its caller verifies size and digest.
+    func publishVerified(
+        _ partial: URL, named name: String,
+        beforePublish: (URL) throws -> Void = { _ in },
+        validate: () throws -> Void,
+        publish: (URL, URL) throws -> Void = { try FileManager.default.linkItem(at: $0, to: $1) }
+    ) throws -> URL {
+        try Self.validateName(name)
+        let manager = FileManager.default
         let filename = name as NSString
         let suffix = filename.pathExtension
         let stem = filename.deletingPathExtension
@@ -60,7 +70,7 @@ struct ReceivedFileStore {
             do {
                 // A hard link publishes the finished file atomically and fails if the name exists.
                 if manager.fileExists(atPath: destination.path) { copy += 1; continue }
-                try validateWrite(0)
+                try validate()
                 try beforePublish(destination)
                 try publish(partial, destination)
                 return destination
@@ -71,4 +81,12 @@ struct ReceivedFileStore {
             }
         }
     }
+
+    private static func validateName(_ name: String) throws {
+        guard !name.isEmpty, name != ".", name != "..",
+              !name.contains("/"), !name.contains("\\"), !name.contains("\0") else {
+            throw SaveError.invalidName
+        }
+    }
+
 }

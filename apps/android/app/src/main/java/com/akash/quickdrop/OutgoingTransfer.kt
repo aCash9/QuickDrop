@@ -16,6 +16,7 @@ internal data class OutgoingTransfer(
     val files: List<ManifestFile> = emptyList(), val receipts: Map<String, String> = emptyMap(),
     val state: String = "interrupted", val message: String = "Ready to send",
     val offeredAt: Long = 0, val lastWall: Long = 0, val activeFileId: String = "",
+    val streamTags: List<String> = emptyList(),
 ) {
     val active get() = state in setOf("preparing", "waiting", "sending")
     fun failureSummary(): String {
@@ -23,7 +24,9 @@ internal data class OutgoingTransfer(
         val (saved, remaining) = files.partition { it.fileId in receipts }
         return "Saved · ${saved.joinToString { it.displayName }}\nUnconfirmed · ${remaining.joinToString { it.displayName }}"
     }
-    val manifest get() = TransferManifest.create(files)
+    val manifest get() = TransferManifest.create(files, streamTags.isNotEmpty()).let {
+        if (streamTags.isEmpty()) it else it.streaming(streamTags)
+    }
     fun fileState(file: ManifestFile): String = when {
         file.fileId in receipts -> "saved"
         file.fileId != activeFileId -> "pending"
@@ -42,7 +45,7 @@ internal data class OutgoingTransfer(
         "sources" to sources.map(::encoded), "legacy" to if (legacy) 1 else 0,
         "senderId" to senderId, "receiverId" to receiverId, "files" to files.map { it.wire() },
         "receipts" to receipts, "state" to state, "message" to encoded(message),
-        "offeredAt" to offeredAt, "lastWall" to lastWall, "activeFileId" to activeFileId,
+        "offeredAt" to offeredAt, "lastWall" to lastWall, "activeFileId" to activeFileId, "streamTags" to streamTags,
     )
     companion object {
         private fun encoded(s: String) = TrustWire.encode(s.toByteArray(Charsets.UTF_8))
@@ -50,14 +53,16 @@ internal data class OutgoingTransfer(
         fun read(m: Map<String, Any>): OutgoingTransfer {
             fun s(k: String) = TransferWire.text(m, k)
             val raw = m.getValue("files") as List<*>
+            val tags = (m["streamTags"] as? List<*>)?.map { TransferWire.id(it as String) }.orEmpty()
+            require(tags.isEmpty() || tags.size == raw.size)
             val files = if (raw.isEmpty()) emptyList() else TransferManifest.parse(raw,
-                TrustWire.hash(TransferWire.json(raw))).files
+                TrustWire.hash(TransferWire.json(raw)), tags.isNotEmpty()).files
             @Suppress("UNCHECKED_CAST") val receipts = m.getValue("receipts") as Map<String, String>
             require(receipts.keys.all { id -> files.any { it.fileId == id } })
             return OutgoingTransfer(TransferWire.id(s("id")), decoded(s("endpoint")), TransferWire.hash(s("pin")),
                 decoded(s("destination")), (m.getValue("sources") as List<*>).map { decoded(it as String) },
                 TransferWire.number(m, "legacy") == 1L, s("senderId"), s("receiverId"), files, receipts,
-                s("state"), decoded(s("message")), TransferWire.number(m, "offeredAt"), TransferWire.number(m, "lastWall"), s("activeFileId"))
+                s("state"), decoded(s("message")), TransferWire.number(m, "offeredAt"), TransferWire.number(m, "lastWall"), s("activeFileId"), tags)
         }
     }
 }
@@ -134,7 +139,7 @@ internal object OutgoingRecovery {
     }
     fun page(record: OutgoingTransfer, bytes: ByteArray, peer: VerifiedPeer, session: String, start: Int): OutgoingTransfer {
         val ids = TransferReplies.page(bytes, peer, record.senderId, session, record.id, record.manifest, start)
-        val value = TransferWire.verified(bytes, peer.publicKey, "receipts") as Map<*, *>
+        val value = TransferWire.verified(bytes, peer.publicKey, record.manifest.receiptOperation) as Map<*, *>
         val receipts = (value["receipts"] as List<*>).associate { envelope ->
             val raw = TransferWire.json(requireNotNull(envelope))
             val payload = TransferWire.parse(TransferWire.open(raw).first) as Map<*, *>
