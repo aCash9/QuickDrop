@@ -4,13 +4,13 @@
 
 **Love your Mac? Prefer Android?** Send a screenshot from your phone straight to your Mac’s Downloads folder, or send a PDF back from the menu bar. You can also [sync copied text and images](#sync-your-clipboard) between your phone and Mac. QuickDrop works over local Wi-Fi without an account or cloud relay.
 
-[**Download Android APK**](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-1.1.0.apk) · [**Download Mac ZIP**](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-Community.zip) · [**Set up iPhone**](#iphone) · [Watch the 23-second demo](media/QuickDrop.mp4)
+[**Get the latest release**](https://github.com/aCash9/QuickDrop/releases/latest) · [Set up iPhone](#iphone) · [Watch the 23-second demo](media/QuickDrop.mp4)
 
 ![QuickDrop on Android beside a MacBook receiving a screenshot](media/quickdrop.png)
 
 ## Install
 
-Choose a download for each device from [QuickDrop v1.1.0](https://github.com/aCash9/QuickDrop/releases/tag/v1.1.0). Both devices need QuickDrop. It uses its own protocol and cannot send directly to AirDrop or Quick Share.
+Open **Assets** on the latest release page to download the Android APK, the Mac community ZIP and the SHA-256 checksums. For iPhone, [build from source](#iphone). Install QuickDrop on both devices. QuickDrop uses its own protocol and cannot send directly to AirDrop or Quick Share.
 
 | Device | Minimum version | Get started | Receiving |
 | --- | --- | --- | --- |
@@ -20,11 +20,11 @@ Choose a download for each device from [QuickDrop v1.1.0](https://github.com/aCa
 
 ### Android
 
-Open the [APK](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-1.1.0.apk) on your phone. If prompted, [allow installation from your browser or file manager](https://support.google.com/android/answer/9457058), then tap **Install**. You can turn that permission off afterward. Open QuickDrop and allow notifications to see incoming requests.
+Open the downloaded APK on your phone. If prompted, [allow installation from your browser or file manager](https://support.google.com/android/answer/9457058), then tap **Install**. You can turn that permission off afterward. Open QuickDrop and allow notifications to see incoming requests.
 
 ### Mac community edition
 
-Unzip the [Mac download](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/QuickDrop-Community.zip), move **QuickDrop** to **Applications** and open it. Look for the arrows in the menu bar. Allow local network and Downloads access when prompted. No Xcode or Apple developer account is required.
+Unzip the Mac community ZIP, move **QuickDrop** to **Applications** and open it. Look for the arrows in the menu bar. Allow local network and Downloads access when prompted. No Xcode or Apple developer account is required.
 
 The community app is ad hoc signed and unnotarized. If macOS blocks it, [verify the download](#verify-downloads) and review [Apple’s guidance](https://support.apple.com/en-us/102445). Only if you trust the app, use **System Settings → Privacy & Security → Open Anyway** after the launch attempt.
 
@@ -45,9 +45,9 @@ In the Mac development build, select **Minimize** during a transfer to show comp
 
 ## Sync your clipboard
 
-Requires QuickDrop 1.1.0 or later on both devices.
+Install the latest release on both devices before setting up clipboard sync.
 
-1. Pair a Mac with an iPhone or Android phone. On both devices, open **Options → Paired devices** (in 1.2.0, tap **•••** directly) and turn on **Clipboard Sync** for the other device. A phone syncs with one Mac at a time.
+1. Pair a Mac with an iPhone or Android phone. On both devices, open **Paired devices** with the **•••** button and turn on **Clipboard Sync** for the other device. A phone syncs with one Mac at a time.
 2. Leave QuickDrop running in the Mac menu bar. Copy text or an image on either device while both are on the same network.
 3. On Android, tap **Sync clipboard** in the QuickDrop notification or Quick Settings. A small window briefly takes focus, syncs once and closes. You can also open QuickDrop on Android or iPhone to sync.
 4. Paste on the other device. If you copy several items before opening the phone app, QuickDrop syncs the latest item if it’s text or an image. It replaces the destination clipboard automatically.
@@ -67,7 +67,7 @@ QuickDrop keeps no clipboard history. Copies made before enabling sync are skipp
 ### If a device is missing
 
 - Refresh the nearby list. Check that the Wi-Fi network allows devices to reach each other. To locate a Mac, choose **Show QR Code** on the Mac and scan it in QuickDrop on your phone.
-- On iPhone, unlock the phone, reopen QuickDrop and enable **Available nearby** (in 1.2.0, tap **Resume sharing** if paused). Switching apps pauses receiving.
+- On iPhone, unlock the phone, reopen QuickDrop and tap **Resume sharing** if paused. Switching apps pauses receiving.
 - On Android, reopen QuickDrop after a restart. On Mac, quit any second copy of QuickDrop.
 
 **Interrupted transfer?** Check which files arrived before resending the missing ones.
@@ -77,10 +77,10 @@ QuickDrop keeps no clipboard history. Copies made before enabling sync are skipp
 <details>
 <summary>Compare the APK or ZIP with the published SHA-256 checksum</summary>
 
-Save [SHA256SUMS](https://github.com/aCash9/QuickDrop/releases/download/v1.1.0/SHA256SUMS) alongside your download. In Terminal on a Mac, open that folder and run the command for the file you downloaded.
+Download `SHA256SUMS` from **Assets** on the same release page as your APK or ZIP. Save both files in the same folder. In Terminal on a Mac, open that folder and run the command for your download.
 
 ```sh
-shasum -a 256 QuickDrop-1.1.0.apk
+shasum -a 256 QuickDrop-*.apk
 shasum -a 256 QuickDrop-Community.zip
 ```
 
@@ -96,10 +96,10 @@ QuickDrop for iPhone is available as source only. You need a Mac, Xcode, an Appl
 <summary>Install QuickDrop on your iPhone with a Personal Team</summary>
 
 1. Install Xcode, launch it once and finish installing the iOS platform tools. In **Xcode → Settings → Accounts**, sign in with your Apple Account.
-2. Clone the whole repository. The iPhone target also compiles files in the Mac folder.
+2. Clone the whole repository. The iPhone target also compiles files in the Mac folder. To build a specific release, run `git switch --detach TAG` after entering the repository, replacing `TAG` with the tag shown on the release page.
 
    ```sh
-   git clone --branch v1.1.0 https://github.com/aCash9/QuickDrop.git
+   git clone https://github.com/aCash9/QuickDrop.git
    cd QuickDrop
    open apps/ios/QuickDrop.xcodeproj
    ```
@@ -115,14 +115,14 @@ Use a physical iPhone alongside the Mac receiver. Simulator shares the Mac’s n
 
 ## Build from source
 
-The Android app uses Kotlin and Jetpack Compose. The iPhone and Mac apps use SwiftUI and share transfer and pairing code in [apps/macos/QuickDrop](apps/macos/QuickDrop). The [protocol fixtures](protocol/fixtures) cover shared behavior. Clone the full repository to build the published version.
+The Android app uses Kotlin and Jetpack Compose. The iPhone and Mac apps use SwiftUI and share transfer and pairing code in [apps/macos/QuickDrop](apps/macos/QuickDrop). The [protocol fixtures](protocol/fixtures) cover shared behavior. Clone the full repository.
 
 ```sh
-git clone --branch v1.1.0 https://github.com/aCash9/QuickDrop.git
+git clone https://github.com/aCash9/QuickDrop.git
 cd QuickDrop
 ```
 
-For development, omit `--branch v1.1.0` to use the default branch. See the [contributor guide](AGENTS.md) before changing shared code.
+The clone starts on the default branch. To build a published release, run `git switch --detach TAG` with the tag shown on its release page. See the [contributor guide](AGENTS.md) before changing shared code.
 
 <details>
 <summary>Android developer build</summary>
@@ -187,25 +187,25 @@ Verify discovery, pairing and transfers on real devices before releasing. Leave 
 
 </details>
 
-## Roadmap
+## Sharing and recovery
 
-### 1.2.0 · Bug fixes
+### Device and file controls
 
 - Use Pause or Resume in the header. The three-dot button opens paired devices directly. On Mac, use the QR icon to display a pairing code.
 - Review the recipient and send from the top of the selection. Expand the file count to inspect names. Oversized selections explain which limit applies.
 - Keep the Apple receiver available after repeated discovery checks. Try other advertised addresses when the first route fails.
 - Identify nearby iPhones with a phone icon on Android, keep Android progress visible between files and summarize unconfirmed files on iPhone.
 
-### 1.3.0 · Larger transfers
+### Larger transfers
 
-Starting in 1.3.0, Mac and Android can negotiate [resumable transfers](protocol/tests/test_streaming_contract.py). The sender checks each signed 1 MiB chunk acknowledgment and confirms delivery with a saved receipt. Older peers and iPhone keep their existing limits.
+Mac and Android can negotiate [resumable transfers](protocol/tests/test_streaming_contract.py). The sender checks each signed 1 MiB chunk acknowledgment and confirms delivery with a saved receipt. Older peers and iPhone keep their existing limits.
 
 <details>
 <summary>Test resumable transfers between Mac and Android</summary>
 
-Install 1.3.0 on both Mac and Android. Pair the devices, then use the verified send flow. Both receivers must advertise `stream-offset-v1` for testing in both directions.
+Install the latest release on both Mac and Android. Pair the devices, then use the verified send flow. Both receivers must advertise `stream-offset-v1` for testing in both directions.
 
-This version reads each source first to record its size and SHA-256 digest. Choose files that can be reopened. The protocol allows up to 64 GiB per file and 128 GiB per batch, subject to free space and session expiry. Android may need space for both the staged file and the Downloads copy.
+QuickDrop reads each source first to record its size and SHA-256 digest. Choose files that can be reopened. The protocol allows up to 64 GiB per file and 128 GiB per batch, subject to free space and session expiry. Android may need space for both the staged file and the Downloads copy.
 
 During a transfer, both devices show progress. Choose **Minimize** to keep it running and use the transfer arrows or progress strip to reopen it. On Mac, click the menu bar icon again to hide the panel while the transfer continues. The receiver counts committed chunks and waits for the save to finish before showing completion.
 
