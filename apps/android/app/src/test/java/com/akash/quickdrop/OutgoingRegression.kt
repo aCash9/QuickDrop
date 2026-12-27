@@ -23,7 +23,228 @@ object OutgoingRegression {
         val root = Files.createTempDirectory("quickdrop-outgoing").toFile()
         try { body(OutgoingJournal(root)) } finally { root.deleteRecursively() }
     }
+    private fun streamingOfferFixture() {
+        val fixture = Files.readString(java.nio.file.Path.of("../../../protocol/fixtures/streaming-v2-vectors.json"))
+        fun field(text: String, name: String): String =
+            Regex(""" "$name"\s*:\s*"([^"]+)" """.trim()).find(text)?.groupValues?.get(1)
+                ?: error("Missing streaming fixture field $name")
+        val key = TrustWire.decode(field(fixture.substringAfter("\"sender\""), "publicKey"))
+        val vector = fixture.substringAfter("\"stream-offers\"").substringAfter("\"envelope\"")
+        val envelope = mapOf("payload" to field(vector, "payload"), "signature" to field(vector, "signature"))
+        val offer = StreamingOffer.open(TransferWire.json(envelope), key)
+        check(offer.manifestHash == field(fixture, "manifestHash"))
+        val file = offer.files.single()
+        check(file.name == "abc.txt" && file.size == null && file.maxSize == 16L)
+        val receiver = TrustWire.decode(field(fixture.substringAfter("\"receiver\""), "publicKey"))
+        val controls = StreamingControl.entries
+        val controlVectors = Regex("""\s*"operation"\s*:\s*""").split(fixture).drop(2)
+        check(controlVectors.size == controls.size)
+        for ((control, entry) in controls.zip(controlVectors)) {
+            val sender = field(entry, "signer") == "sender"
+            val controlEnvelope = entry.substringAfter("\"envelope\"")
+            val body = TransferWire.json(mapOf("payload" to field(controlEnvelope, "payload"),
+                "signature" to field(controlEnvelope, "signature")))
+            val actual = control.open(body, if (sender) key else receiver)
+            val expected = TrustWire.decode(field(controlEnvelope, "payload"))
+            check(TransferWire.json(actual).contentEquals(expected))
+            rejects { control.open(body, if (sender) receiver else key) }
+        }
+        val changed = envelope + ("payload" to TrustWire.encode("{}".toByteArray()))
+        rejects { StreamingOffer.open(TransferWire.json(changed), key) }
+    }
+
+    private fun stagedStreamRecovery() {
+        val directory = Files.createTempDirectory("quickdrop-stage-test").toFile()
+        try {
+            val stage = StagedStream(directory, 6)
+            val empty = stage.status()
+            val bytes = "abc".toByteArray()
+            val digest = TrustWire.hash(bytes)
+            val committed = stage.append(empty.id, 0, 3, digest, bytes.inputStream()) {}
+            check(committed.offset == 3L && committed.id != empty.id && committed.prefixDigest == digest)
+            rejects { stage.append(empty.id, 0, 3, digest, bytes.inputStream()) { error("authorized stale chunk") } }
+            val payload = directory.resolve("payload")
+            payload.appendText("tail")
+            val recovered = StagedStream(directory, 6)
+            check(recovered.status() == committed)
+            var validations = 0
+            rejects {
+                recovered.append(committed.id, 3, 3, digest, bytes.inputStream()) {
+                    if (++validations == 3) throw TransferFailure(403, "expired")
+                }
+            }
+            check(validations == 3 && payload.readBytes().contentEquals(bytes))
+            ConsentRegression.Rig().use { rig ->
+                val grant = StagedStream.Grant(rig.sender.publicKey, TrustWire.randomId(), TrustWire.randomId(),
+                    digest, TrustWire.randomId(), TrustWire.randomId())
+                val fields = mapOf("sessionId" to grant.sessionId, "transferId" to grant.transferId,
+                    "manifestHash" to grant.manifestHash, "fileId" to grant.fileId, "grantId" to grant.grantId,
+                    "checkpointId" to committed.id, "offset" to committed.offset, "chunkDigest" to digest, "length" to 3)
+                val proof = TransferWire.envelope(rig.sender, "stream-chunks", fields)
+                rejects { recovered.appendSigned(proof, 2, bytes.inputStream(), grant, rig.receiver) {} }
+                check(recovered.status() == committed)
+                val ack = recovered.appendSigned(proof, 3, bytes.inputStream(), grant, rig.receiver) {}
+                val reply = StreamingControl.CHUNK.open(ack, rig.receiver.publicKey)
+                check(reply["offset"] == 6L && reply["prefixDigest"] == TrustWire.hash(bytes + bytes))
+                check(reply["requestHash"] == TrustWire.hash(TransferWire.json(fields)))
+            }
+            payload.writeText("corrupt")
+            rejects { StagedStream(directory, 6) }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun stagedPublicationRecovery() {
+        ConsentRegression.Rig().use { rig ->
+            val directory = rig.root.resolve("stream")
+            val stage = StagedStream(directory, 0)
+            val checkpoint = stage.status()
+            val grant = StagedStream.Grant(rig.sender.publicKey, TrustWire.randomId(), TrustWire.randomId(),
+                checkpoint.prefixDigest, TrustWire.randomId(), TrustWire.randomId())
+            val sourceTag = TrustWire.randomId()
+            val proof = TransferWire.envelope(rig.sender, "stream-finish", mapOf(
+                "sessionId" to grant.sessionId, "transferId" to grant.transferId, "manifestHash" to grant.manifestHash,
+                "fileId" to grant.fileId, "grantId" to grant.grantId, "checkpointId" to checkpoint.id,
+                "size" to 0, "digest" to checkpoint.prefixDigest, "sourceTag" to sourceTag,
+            ))
+            var publications = 0
+            val saved = stage.finishSigned(proof, grant, sourceTag, 0, rig.receiver, {}) { file, size, digest ->
+                check(size == 0L && file.length() == 0L && digest == checkpoint.prefixDigest)
+                publications++
+            }
+            val recovered = StagedStream(directory, 0).finishSigned(proof, grant, sourceTag, 0, rig.receiver,
+                { error("old grant reused") }) { _, _, _ -> error("published twice") }
+            check(saved.first == 201 && recovered.first == 200 && saved.second.contentEquals(recovered.second))
+            check(publications == 1)
+        }
+    }
+
+    private fun resumeStream() {
+        ConsentRegression.Rig().use { rig ->
+            val directory = rig.root.resolve("resume")
+            val data = ByteArray(1_048_579) { it.toByte() }
+            val size = data.size.toLong()
+            val grant = StagedStream.Grant(rig.sender.publicKey, TrustWire.randomId(), TrustWire.randomId(),
+                TrustWire.hash(data), TrustWire.randomId(), TrustWire.randomId())
+            val file = StreamingOffer.File(grant.fileId, TrustWire.randomId(), "test", size, size)
+            val sender = StreamSender(rig.sender, rig.receiver.publicKey, grant, file)
+            var stage = StagedStream(directory, size)
+            val sent = mutableListOf<Int>()
+            var finalSaved = false
+            fun attempt(source: ByteArray) = sender.send(source.inputStream(), { length, hash ->
+                check(length == size && hash == TrustWire.hash(data))
+                finalSaved = true
+            }) { op, proof, chunk ->
+                when (op) {
+                    "stream-status" -> stage.statusSigned(proof, grant, file.sourceTag, rig.receiver)
+                    "stream-chunks" -> {
+                        sent.add(chunk!!.size)
+                        val ack = stage.appendSigned(proof, chunk.size, chunk.inputStream(), grant, rig.receiver, {})
+                        if (sent.size == 1) error("lost reply")
+                        ack
+                    }
+                    "stream-finish" -> stage.finishSigned(proof, grant, file.sourceTag, size, rig.receiver, {}) { path, _, _ ->
+                        check(finalSaved && path.readBytes().contentEquals(data))
+                    }.second
+                    else -> error(op)
+                }
+            }
+            rejects { attempt(data) }
+            stage = StagedStream(directory, size)
+            rejects { attempt(data.clone().apply { this[0] = 1 }) }
+            check(!finalSaved && sent == listOf(1_048_576))
+            val receipt = attempt(data)
+            check(sent == listOf(1_048_576, 3))
+            check(receipt.contentEquals(StagedStream(directory, size).savedReceipt(grant, file.sourceTag, rig.receiver)))
+        }
+    }
+
     @JvmStatic fun main(args: Array<String>) {
+        test("fresh consent retains a checkpoint while explicit cancellation discards it") {
+            ConsentRegression.Rig().use { rig ->
+                val bytes = "prefix".toByteArray()
+                val file = rig.file(bytes)
+                val manifest = TransferManifest.create(listOf(file)).streaming(listOf(TrustWire.randomId()))
+                fun approve(): String {
+                    val offer = rig.signed("stream-offers", rig.base(manifest) +
+                        mapOf("mode" to StreamingOffer.MODE, "files" to manifest.streamFiles()))
+                    val (code, approval) = rig.engine.offer(offer, streaming = true)
+                    check(code == 201)
+                    return TransferWire.text(StreamingControl.APPROVED.open(approval, rig.receiver.publicKey), "grantId")
+                }
+                fun status(): Map<String, Any> {
+                    val proof = rig.signed("stream-status", rig.base(manifest) +
+                        mapOf("fileId" to file.fileId, "requestId" to TrustWire.randomId()))
+                    return StreamingControl.STATUS_REPLY.open(rig.engine.stream("stream-status", proof).second, rig.receiver.publicKey)
+                }
+                val grant = approve()
+                val initial = status()
+                val proof = rig.signed("stream-chunks", rig.base(manifest) + mapOf("fileId" to file.fileId,
+                    "grantId" to grant, "offset" to 0, "checkpointId" to initial.getValue("checkpointId"),
+                    "chunkDigest" to file.digest, "length" to bytes.size))
+                rig.engine.stream("stream-chunks", proof, bytes.size, bytes.inputStream())
+                rig.session = rig.authenticate()
+                check(approve() != grant)
+                check(status()["offset"] == file.size)
+                rejects { rig.engine.stream("stream-chunks", proof, bytes.size, bytes.inputStream()) }
+                val events = mutableListOf<String>()
+                rig.engine.onSenderCancelled = { events.add("cancelled") }
+                rig.engine.onStreamProgress = { _, value -> if (value == null) events.add("cleared") }
+                repeat(2) {
+                    rig.engine.cancel(rig.signed("cancel", mapOf("sessionId" to rig.session, "transferId" to rig.transfer)))
+                }
+                check(events == listOf("cancelled", "cleared"))
+                approve()
+                val reset = status()
+                check(reset["offset"] == 0L && reset["checkpointId"] != initial["checkpointId"] && rig.publishes == 0)
+            }
+        }
+        test("signed streaming offer, publication and fresh-session receipt recovery") {
+            ConsentRegression.Rig().use { rig ->
+                val bytes = ByteArray(1048600) { it.toByte() }
+                val file = rig.file(bytes)
+                val tags = listOf(TrustWire.randomId())
+                val manifest = TransferManifest.create(listOf(file)).streaming(tags)
+                val record = record(rig, listOf(file)).copy(streamTags = tags)
+                val offer = rig.signed("stream-offers", rig.base(manifest) +
+                    mapOf("mode" to StreamingOffer.MODE, "files" to manifest.streamFiles()))
+                val (code, approval) = rig.engine.offer(offer, streaming = true)
+                check(code == 201)
+                val token = StreamingControl.APPROVED.open(approval, rig.receiver.publicKey)
+                val grant = StagedStream.Grant(rig.sender.publicKey, rig.session, rig.transfer, manifest.hash,
+                    file.fileId, TransferWire.text(token, "grantId"))
+                val source = StreamingOffer.File(file.fileId, tags.single(), file.displayName, file.size, file.size)
+                val sender = StreamSender(rig.sender, rig.receiver.publicKey, grant, source)
+                val events = mutableListOf<TransferReceiver.Progress?>()
+                rig.engine.onStreamProgress = { id, value ->
+                    check(id == grant.grantId)
+                    events.add(value)
+                }
+                val receipt = sender.send(bytes.inputStream(), { size, hash ->
+                    check(size == file.size && hash == file.digest)
+                }) { op, proof, chunk -> rig.engine.stream(op, proof, chunk?.size ?: 0, chunk?.inputStream()).second }
+                check(events.first()?.bytes == 1_048_576L && events.last() == null)
+                check(events.dropLast(1).all { it?.fileName == file.displayName && it.total == file.size })
+                check(events[events.lastIndex - 1]?.bytes == file.size)
+                check(rig.outputs.single().toByteArray().contentEquals(bytes))
+                rig.engine = rig.newEngine()
+                rig.session = rig.authenticate()
+                val request = rig.signed("stream-receipts", rig.base(manifest) + ("startIndex" to 0))
+                val page = rig.engine.stream("stream-receipts", request).second
+                val restored = OutgoingRecovery.page(record, page, peer(rig), rig.session, 0)
+                check(restored.receipts[file.fileId] == TrustWire.encode(receipt) && rig.publishes == 1)
+                journalTest { journal ->
+                    journal.save(restored)
+                    check(OutgoingRecovery.bind(journal.load()!!, rig.sender.deviceId, peer(rig)) == restored)
+                }
+                rejects { OutgoingRecovery.page(record.copy(streamTags = emptyList()), page, peer(rig), rig.session, 0) }
+            }
+        }
+        test("stream resume verifies prefix and sends only the missing suffix", ::resumeStream)
+        test("streaming publication returns the durable receipt after reopening", ::stagedPublicationRecovery)
+        test("streaming checkpoints survive crash tails and roll back expired writes", ::stagedStreamRecovery)
+        test("signed streaming offer matches shared fixture and rejects mutation", ::streamingOfferFixture)
         test("100-file batch survives cancellation, restart and lost final receipt without duplicates") {
             ConsentRegression.Rig().use { r -> journalTest { journal ->
                 val bodies = (0 until 100).map { i -> if (i % 10 == 0) byteArrayOf() else byteArrayOf(i.toByte(), 0, -1) }

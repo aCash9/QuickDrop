@@ -104,7 +104,7 @@ class SendService : Service() {
                 } else {
                     val identity = SigningIdentity.load(); val peers = VerifiedPeers(this)
                     peers.bindLocalIdentity(identity.deviceId)
-                    TransferClient(contentResolver, identity, peers, attempt).send(active,
+                    TransferClient(contentResolver, identity, peers, true, attempt).send(active,
                         { name, id, code, changed ->
                             val decision = CompletableFuture<Boolean>(); attempt.comparison(decision)
                             comparison.value = Comparison(name, id, code, changed, decision)

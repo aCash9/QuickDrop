@@ -18,7 +18,14 @@ struct OutgoingBatch: Codable {
     let created: Date
     var receipts: [String: Data] = [:]
     var state = "interrupted"
-    var manifest: TransferManifest { get throws { try TransferManifest(files.map(\.object), hash: manifestHash) } }
+    var streamTags: [String]?
+    var manifest: TransferManifest {
+        get throws {
+            let local = try TransferManifest(files.map(\.object), hash: manifestHash, localStream: streamTags != nil || StreamingOffer.enabled)
+            guard let streamTags else { return local }
+            return try TransferManifest(local: local, tags: streamTags)
+        }
+    }
     var complete: Bool { receipts.count == files.count }
     var savedBytes: Int64 { files.filter { receipts[$0.fileId] != nil }.reduce(0) { $0 + $1.size } }
     func checkRetention(now: Date = Date()) throws {
@@ -34,7 +41,7 @@ struct OutgoingBatch: Codable {
     static let resolveOptions: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI]
     #endif
     static func prepare(_ urls: [URL], senderId: String, destinationPin: String, destinationName: String) throws -> Self {
-        let manifest = try TransferManifest.prepare(urls)
+        let manifest = try TransferManifest.prepare(urls, localStream: StreamingOffer.enabled)
         let sources = try urls.map { url in
             try Task.checkCancellation()
             let access = url.startAccessingSecurityScopedResource()
@@ -67,16 +74,17 @@ final class OutgoingRecovery {
     func load() throws -> OutgoingBatch? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let batch = try JSONDecoder().decode(OutgoingBatch.self, from: Data(contentsOf: url))
-        _ = try batch.manifest
+        let manifest = try batch.manifest
         try TrustWire.nonce(batch.transferId)
         guard batch.sources.count == batch.files.count,
               Set(batch.receipts.keys).isSubset(of: Set(batch.files.map(\.fileId))) else { throw TrustWire.Failure.invalidMessage }
         if !batch.receipts.isEmpty {
             guard let key = batch.receiverKey else { throw TrustWire.Failure.invalidMessage }
-            for file in batch.files {
+            for (index, file) in batch.files.enumerated() {
                 if let receipt = batch.receipts[file.fileId] {
-                    try PhoneUpload.validateReceipt(receipt, metadata: file, manifestHash: batch.manifestHash,
-                        transferId: batch.transferId, sessionId: nil, receiverKey: key, senderId: batch.senderId)
+                    try PhoneUpload.validateReceipt(receipt, metadata: file, manifestHash: manifest.hash,
+                        transferId: batch.transferId, sessionId: nil, receiverKey: key, senderId: batch.senderId,
+                        sourceTag: batch.streamTags?[index])
                 }
             }
         }

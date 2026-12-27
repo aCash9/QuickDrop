@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,17 +46,19 @@ internal fun SharingOptions(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (selected == null) "Paired devices" else "Forget device?", Modifier.weight(1f),
-                    fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                TextButton(onClick = onClose) { Text("Close") }
-            }
+            if (selected == null) ScreenTitle("Paired devices")
             if (selected != null) {
-                PeerRow(selected, selected.deviceId in phoneIds)
-                Text("Pair again before sharing with this device. Saved files stay in Downloads.")
-                PrimaryAction("Cancel") { selectedId = null }
-                TextButton(onClick = { onForget(selected.deviceId); selectedId = null; removed = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Forget device", color = MaterialTheme.colorScheme.error)
+                DeviceCard {
+                    PeerRow(selected, selected.deviceId in phoneIds)
+                    ScreenTitle("Forget this device?")
+                    Hint("Active transfers will stop. Saved files will stay in Downloads. Pair again to resume sharing.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.weight(1f)) { Quiet("Cancel") { selectedId = null } }
+                        Button(onClick = { onForget(selected.deviceId); selectedId = null; removed = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer),
+                            modifier = Modifier.weight(1.5f).heightIn(min = 48.dp)) { Text("Forget device") }
+                    }
                 }
             } else if (peers.isEmpty()) {
                 Text("No paired devices")
@@ -90,6 +93,14 @@ private fun PeerRow(peer: VerifiedPeer, isPhone: Boolean, forget: (() -> Unit)? 
             Text(peer.localAlias.ifEmpty { peer.verifiedName }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             VerifiedBadge()
         }
-        if (forget != null) TextButton(onClick = forget) { Text("Manage") }
+        if (forget != null) {
+            IconButton(onClick = forget) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_forget_device),
+                    contentDescription = "Forget ${peer.localAlias.ifEmpty { peer.verifiedName }}",
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
     }
 }

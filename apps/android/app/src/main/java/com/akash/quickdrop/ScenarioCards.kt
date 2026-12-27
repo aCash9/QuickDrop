@@ -36,7 +36,10 @@ internal fun Hint(text: String) {
 
 @Composable
 internal fun Quiet(label: String, action: () -> Unit) {
-    TextButton(onClick = action, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    Button(onClick = action, colors = ButtonDefaults.buttonColors(
+        containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .105f),
+        contentColor = MaterialTheme.colorScheme.onSurface),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(label, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -72,8 +75,35 @@ internal fun MessageCard(title: String, detail: String, primary: String, action:
         }
         ScreenTitle(title)
         Hint(detail)
-        PrimaryAction(primary, action)
-        if (secondary != null) Quiet(secondary, back)
+        if (secondary == null) PrimaryAction(primary, action)
+        else ActionPair(secondary, back, primary, action)
+    }
+}
+
+@Composable
+internal fun ActionPair(secondary: String, back: () -> Unit, primary: String, action: () -> Unit, enabled: Boolean = true) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { Quiet(secondary, back) }
+        Button(onClick = action, enabled = enabled, modifier = Modifier.weight(1.4f).heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(primary, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+internal fun FileSummary(label: String, expanded: Boolean, toggle: () -> Unit) {
+    Surface(onClick = toggle, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(13.dp),
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .07f), contentColor = MaterialTheme.colorScheme.onSurface) {
+        Row(Modifier.padding(horizontal = 14.dp).heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("▤", fontSize = 19.sp)
+            Text(label, Modifier.weight(1f).padding(horizontal = 10.dp), fontWeight = FontWeight.SemiBold)
+            Text(if (expanded) "⌃" else "⌄", Modifier.semantics {
+                androidx.compose.ui.semantics.SemanticsProperties.ContentDescription.let {
+                    this[it] = listOf(if (expanded) "Collapse files" else "Expand files")
+                }
+            }, fontSize = 20.sp)
+        }
     }
 }
 
@@ -125,7 +155,8 @@ internal fun RequestCard(request: ReceiveService.Offer, isPhone: Boolean, decide
                 single != null -> "Receive this file?"
                 else -> "Receive ${request.count} files?"
             })
-            Hint("${single?.displayName ?: fileCount(request.count)} · ${Formatter.formatShortFileSize(context, offer.manifest.total)}")
+            val summary = "${single?.displayName ?: fileCount(request.count)} · ${Formatter.formatShortFileSize(context, offer.manifest.total)}"
+            if (single == null) FileSummary(summary, inspect) { inspect = !inspect } else Hint(summary)
             if (inspect) {
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 245.dp)) {
                     items(offer.manifest.files.size) { index ->
@@ -134,7 +165,6 @@ internal fun RequestCard(request: ReceiveService.Offer, isPhone: Boolean, decide
                     }
                 }
             }
-            if (single == null) TextButton(onClick = { inspect = !inspect }) { Text(if (inspect) "Hide files" else "View all files") }
             Hint("Files go to Downloads.")
             if (offer.spaceUnknown) Hint("Free space is unknown. Saving may fail.")
         }
@@ -161,14 +191,15 @@ internal fun FileRow(name: String, size: String) {
 }
 
 @Composable
-internal fun TransferBody(peer: String, bytes: Long, total: Long, summary: String, incoming: Boolean, isPhone: Boolean, stop: () -> Unit) {
+internal fun TransferBody(peer: String, bytes: Long, total: Long, summary: String, incoming: Boolean, isPhone: Boolean, speed: Long, minimize: () -> Unit, stop: () -> Unit) {
     val context = LocalContext.current
-    TransferRoute(incoming, isPhone)
+    DeviceHeading(peer, if (summary.startsWith("Legacy")) "Unverified" else null, isPhone)
     if (total > 0 && bytes >= total) {
         ScreenTitle(if (incoming) "Checking files…" else "Confirming delivery…")
         Hint("Waiting for the save to finish.")
     } else {
-        ScreenTitle(if (incoming) "Receiving from $peer" else "Sending to $peer")
+        val percent = if (total > 0) " · ${bytes * 100 / total}%" else ""
+        ScreenTitle((if (incoming) "Receiving" else "Sending") + percent)
         Hint(summary)
         if (total > 0) {
             LinearProgressIndicator(progress = { (bytes.toFloat() / total).coerceIn(0f, 1f) },
@@ -176,8 +207,10 @@ internal fun TransferBody(peer: String, bytes: Long, total: Long, summary: Strin
             Text("${Formatter.formatShortFileSize(context, bytes)} of ${Formatter.formatShortFileSize(context, total)}",
                 fontWeight = FontWeight.SemiBold)
         } else LinearProgressIndicator(Modifier.fillMaxWidth())
-        Quiet("Cancel transfer", stop)
+        if (speed > 0 && total > bytes) Hint("${Formatter.formatShortFileSize(context, speed)}/s · ${((total - bytes) / speed).coerceAtLeast(1)} sec left")
     }
+    if (total > 0 && bytes >= total) Quiet("Minimize", minimize)
+    else ActionPair("Stop…", stop, "Minimize", minimize)
 }
 
 @Composable

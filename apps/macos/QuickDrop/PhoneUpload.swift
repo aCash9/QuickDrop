@@ -225,7 +225,8 @@ extension PhoneUpload {
         }
         return (data, response)
     }
-    func requireManifestSupport() async throws {
+    @discardableResult
+    func requireManifestSupport() async throws -> Bool {
         var request = URLRequest(url: endpoint.appendingPathComponent("v2/capabilities"))
         request.httpMethod = "GET"
         let (body, response) = try await boundedData(for: request)
@@ -233,16 +234,22 @@ extension PhoneUpload {
         let fields = try TrustWire.parse(body, keys: ["features", "versions"])
         guard fields["versions"] as? [Int] == [2], let features = fields["features"] as? [String],
               Set(features).isSuperset(of: ["mutual-p256", "manifest", "receipts"]) else { throw UploadError.unsupported }
+        return features.contains(StreamingOffer.mode)
     }
     func offer(manifest: TransferManifest, transferId: String, identity: MacSigningIdentity) async throws -> String {
         guard let authenticated else { throw TrustWire.Failure.revoked }
-        let payload = try TrustWire.canonical(["files": manifest.files.map(\.object), "manifestHash": manifest.hash,
-                                             "sessionId": authenticated.sessionId, "transferId": transferId])
-        let envelope = try TrustWire.envelope("offers", payload: payload, signer: identity)
+        var fields: [String: Any] = ["files": manifest.files.map(\.object), "manifestHash": manifest.hash,
+                                     "sessionId": authenticated.sessionId, "transferId": transferId]
+        if manifest.streaming {
+            fields["files"] = manifest.streamFiles
+            fields["mode"] = StreamingOffer.mode
+        }
+        let operation = manifest.streaming ? "stream-offers" : "offers"
+        let envelope = try TrustWire.envelope(operation, payload: TrustWire.canonical(fields), signer: identity)
         guard envelope.count <= 4_194_304 else { throw TransferFailure(413, "manifest-limit") }
-        let (body, response) = try await trustRequest("offers", body: envelope)
+        let (body, response) = try await trustRequest(operation, body: envelope)
         if response.statusCode == 403 {
-            let decision = try TrustWire.parse(TrustWire.open(body, operation: "offers", key: authenticated.receiverKey),
+            let decision = try manifest.streaming ? StreamingControl.decision.open(body, key: authenticated.receiverKey) : TrustWire.parse(TrustWire.open(body, operation: "offers", key: authenticated.receiverKey),
                 keys: ["decision", "manifestHash", "sessionId", "transferId"])
             guard decision["sessionId"] as? String == authenticated.sessionId,
                   decision["transferId"] as? String == transferId,
@@ -252,7 +259,7 @@ extension PhoneUpload {
             throw TransferFailure(403, reason)
         }
         guard response.statusCode == 201 else { throw UploadError.rejected(response.statusCode) }
-        let reply = try TrustWire.parse(TrustWire.open(body, operation: "offers", key: authenticated.receiverKey),
+        let reply = try manifest.streaming ? StreamingControl.approved.open(body, key: authenticated.receiverKey) : TrustWire.parse(TrustWire.open(body, operation: "offers", key: authenticated.receiverKey),
             keys: ["expiresIn", "grantId", "manifestHash", "sessionId", "transferId"])
         guard reply["sessionId"] as? String == authenticated.sessionId, reply["transferId"] as? String == transferId,
               reply["manifestHash"] as? String == manifest.hash, let grant = reply["grantId"] as? String,
@@ -264,6 +271,40 @@ extension PhoneUpload {
     func send(file: URL, metadata: TransferManifest.File, manifest: TransferManifest,
               transferId: String, grantId: String, identity: MacSigningIdentity) async throws -> Data {
         guard let authenticated else { throw TrustWire.Failure.revoked }
+        if manifest.streaming {
+            guard let index = manifest.files.firstIndex(where: { $0.fileId == metadata.fileId }) else { throw UploadError.invalidResponse }
+            let slot = StagedStream.Grant(senderKey: identity.publicKey, sessionId: authenticated.sessionId,
+                transferId: transferId, manifestHash: manifest.hash, fileId: metadata.fileId, grantId: grantId)
+            let info = StreamingOffer.File(fileId: metadata.fileId, sourceTag: manifest.tags[index], name: metadata.basename,
+                                          size: metadata.size, maxSize: metadata.size)
+            let sender = StreamSender(sender: identity, receiverKey: authenticated.receiverKey, grant: slot, file: info)
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            return try await sender.send(source: handle, persistFinal: { size, digest in
+                // The outgoing journal already holds the expected size and digest.
+                guard size == metadata.size, digest == metadata.digest else { throw TransferFailure(409, "source-changed") }
+            }) { op, proof, chunk in
+                let result: (Data, URLResponse)
+                if let chunk {
+                    var request = URLRequest(url: self.endpoint.appendingPathComponent("v2/stream-chunks"))
+                    request.httpMethod = "POST"
+                    request.httpBody = chunk
+                    request.setValue(TrustWire.encode(proof), forHTTPHeaderField: "QuickDrop-Proof")
+                    request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                    request.setValue(String(chunk.count), forHTTPHeaderField: "Content-Length")
+                    result = try await self.boundedData(for: request)
+                } else {
+                    result = try await self.trustRequest(op, body: proof)
+                }
+                guard let status = (result.1 as? HTTPURLResponse)?.statusCode,
+                      status == 200 || (op == "stream-finish" && status == 201) else { throw UploadError.invalidResponse }
+                if chunk != nil {
+                    let ack = try StreamingControl.chunk.open(result.0, key: authenticated.receiverKey)
+                    self.onProgress?(try TransferManifest.integer(ack["offset"]))
+                }
+                return result.0
+            }
+        }
         let payload = try TrustWire.canonical(["fileId": metadata.fileId, "grantId": grantId, "manifestHash": manifest.hash,
                                              "sessionId": authenticated.sessionId, "transferId": transferId])
         let proof = try TrustWire.envelope("files", payload: payload, signer: identity)
@@ -282,10 +323,11 @@ extension PhoneUpload {
         return body
     }
     static func validateReceipt(_ body: Data, metadata: TransferManifest.File, manifestHash: String,
-                                transferId: String, sessionId: String?, receiverKey: Data, senderId: String) throws {
-        let fields = try TrustWire.parse(TrustWire.open(body, operation: "receipt", key: receiverKey),
+                                transferId: String, sessionId: String?, receiverKey: Data, senderId: String,
+                                sourceTag: String? = nil) throws {
+        let fields = try sourceTag != nil ? StreamingControl.receipt.open(body, key: receiverKey) : TrustWire.parse(TrustWire.open(body, operation: "receipt", key: receiverKey),
             keys: ["digest", "fileId", "manifestHash", "receiverId", "senderId", "sessionId", "size", "status", "transferId"])
-        guard fields["digest"] as? String == metadata.digest, fields["fileId"] as? String == metadata.fileId,
+        guard fields["sourceTag"] as? String == sourceTag, fields["digest"] as? String == metadata.digest, fields["fileId"] as? String == metadata.fileId,
               fields["manifestHash"] as? String == manifestHash, fields["receiverId"] as? String == MacSigningIdentity.deviceId(for: receiverKey),
               fields["senderId"] as? String == senderId,
               let receiptSession = fields["sessionId"] as? String, sessionId == nil || receiptSession == sessionId,
@@ -299,7 +341,7 @@ extension PhoneUpload {
     /// Historical receipt sessions are accepted only inside a freshly signed, exactly bound page.
     static func validatePage(_ body: Data, manifest: TransferManifest, transferId: String,
                              start: Int, sessionId: String, receiverKey: Data, senderId: String) throws -> [String: Data] {
-        let fields = try TrustWire.parse(TrustWire.open(body, operation: "receipts", key: receiverKey),
+        let fields = try TrustWire.parse(TrustWire.open(body, operation: manifest.receiptOperation, key: receiverKey),
             keys: ["manifestHash", "nextIndex", "receipts", "sessionId", "startIndex", "transferId"])
         guard (0...manifest.files.count).contains(start),
               fields["manifestHash"] as? String == manifest.hash,
@@ -312,13 +354,14 @@ extension PhoneUpload {
         var result: [String: Data] = [:]
         for entry in entries {
             let receipt = try TrustWire.canonical(entry)
-            let payload = try TrustWire.parse(TrustWire.open(receipt, operation: "receipt", key: receiverKey),
+            let payload = try manifest.streaming ? StreamingControl.receipt.open(receipt, key: receiverKey) : TrustWire.parse(TrustWire.open(receipt, operation: "receipt", key: receiverKey),
                 keys: ["digest", "fileId", "manifestHash", "receiverId", "senderId", "sessionId", "size", "status", "transferId"])
             guard let id = payload["fileId"] as? String,
                   let index = manifest.files.firstIndex(where: { $0.fileId == id }),
                   index > last, index >= start, index < end else { throw UploadError.invalidResponse }
             try validateReceipt(receipt, metadata: manifest.files[index], manifestHash: manifest.hash,
-                transferId: transferId, sessionId: nil, receiverKey: receiverKey, senderId: senderId)
+                transferId: transferId, sessionId: nil, receiverKey: receiverKey, senderId: senderId,
+                sourceTag: manifest.streaming ? manifest.tags[index] : nil)
             result[id] = receipt; last = index
         }
         return result
@@ -328,7 +371,7 @@ extension PhoneUpload {
         guard let authenticated else { throw TrustWire.Failure.revoked }
         let payload = try TrustWire.canonical(["manifestHash": manifest.hash, "sessionId": authenticated.sessionId,
                                               "startIndex": start, "transferId": transferId])
-        let (body, response) = try await trustRequest("receipts", body: TrustWire.envelope("receipts", payload: payload, signer: identity))
+        let (body, response) = try await trustRequest(manifest.receiptOperation, body: TrustWire.envelope(manifest.receiptOperation, payload: payload, signer: identity))
         guard response.statusCode == 200 else { throw UploadError.rejected(response.statusCode) }
         return try Self.validatePage(body, manifest: manifest, transferId: transferId, start: start,
             sessionId: authenticated.sessionId, receiverKey: authenticated.receiverKey, senderId: identity.deviceId)

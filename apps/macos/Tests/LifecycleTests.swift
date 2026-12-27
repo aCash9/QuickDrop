@@ -47,7 +47,188 @@ struct LifecycleTests {
         do { try action(); fatalError(message) } catch { checks += 1 }
     }
     @MainActor
+    static func streamingOfferFixture() throws {
+        let fixtureURL = URL(fileURLWithPath: CommandLine.arguments[1])
+            .deletingLastPathComponent().appendingPathComponent("streaming-v2-vectors.json")
+        let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: fixtureURL)) as! [String: Any]
+        let keys = fixture["keys"] as! [String: [String: String]]
+        let key = try TrustWire.decode(keys["sender"]!["publicKey"]!)
+        let vectors = fixture["vectors"] as! [[String: Any]]
+        let vector = vectors.first { $0["operation"] as? String == "stream-offers" }!
+        let controls: [StreamingControl] = [.approved, .decision, .chunks, .chunk, .statusRequest,
+                                            .statusReply, .finish, .receipt, .receiptsRequest, .receiptsReply]
+        assert(vectors.count == controls.count + 1)
+        for (control, fixture) in zip(controls, vectors.dropFirst()) {
+            let signer = fixture["signer"] as! String
+            let signingKey = try TrustWire.decode(keys[signer]!["publicKey"]!)
+            let wrongKey = try TrustWire.decode(keys[signer == "sender" ? "receiver" : "sender"]!["publicKey"]!)
+            let body = try TrustWire.canonical(fixture["envelope"] as! [String: String])
+            let actual = try control.open(body, key: signingKey)
+            let expected = try TrustWire.canonical(fixture["payload"] as! [String: Any])
+            let actualBytes = try TrustWire.canonical(actual)
+            assert(actualBytes == expected)
+            assert((try? control.open(body, key: wrongKey)) == nil)
+        }
+        var envelope = vector["envelope"] as! [String: String]
+        let offer = try StreamingOffer(body: TrustWire.canonical(envelope), senderKey: key)
+        assert(offer.manifestHash == fixture["manifestHash"] as? String)
+        assert(offer.files.count == 1 && offer.files[0].name == "abc.txt")
+        assert(offer.files[0].size == nil && offer.files[0].maxSize == 16)
+        envelope["payload"] = TrustWire.encode(Data("{}".utf8))
+        let changed = try TrustWire.canonical(envelope)
+        assert((try? StreamingOffer(body: changed, senderKey: key)) == nil)
+    }
+
+    static func stagedStreamRecovery() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stage = try StagedStream(directory: directory, maxBytes: 6)
+        let empty = try stage.status()
+        let bytes = Data("abc".utf8)
+        let committed = try stage.append(id: empty.id, offset: 0, length: 3,
+                                         chunkDigest: TrustWire.hash(bytes), read: { bytes }, validate: {})
+        assert(committed.offset == 3 && committed.id != empty.id)
+        assert(committed.prefixDigest == TrustWire.hash(bytes))
+        let stale = try? stage.append(id: empty.id, offset: 0, length: 3,
+                                      chunkDigest: TrustWire.hash(bytes), read: { fatalError("read stale chunk") }, validate: {})
+        assert(stale == nil)
+        let payload = directory.appendingPathComponent("payload")
+        let file = try FileHandle(forWritingTo: payload)
+        try file.seekToEnd()
+        try file.write(contentsOf: Data("tail".utf8))
+        try file.close()
+        let recovered = try StagedStream(directory: directory, maxBytes: 6)
+        let status = try recovered.status()
+        assert(status == committed)
+        var validations = 0
+        let rejected = try? recovered.append(id: status.id, offset: status.offset, length: 3,
+                                             chunkDigest: TrustWire.hash(bytes), read: { bytes }, validate: {
+            validations += 1
+            if validations == 3 { throw TransferFailure(403, "expired") }
+        })
+        assert(rejected == nil && validations == 3)
+        let rolledBack = try Data(contentsOf: payload)
+        assert(rolledBack == bytes)
+        let sender = MacSigningIdentity(testKey: P256.Signing.PrivateKey())
+        let receiver = MacSigningIdentity(testKey: P256.Signing.PrivateKey())
+        let grant = try StagedStream.Grant(senderKey: sender.publicKey, sessionId: TrustWire.random(),
+                                           transferId: TrustWire.random(), manifestHash: TrustWire.hash(bytes),
+                                           fileId: TrustWire.random(), grantId: TrustWire.random())
+        let proofPayload = try TrustWire.canonical([
+            "sessionId": grant.sessionId, "transferId": grant.transferId, "manifestHash": grant.manifestHash,
+            "fileId": grant.fileId, "grantId": grant.grantId, "checkpointId": status.id,
+            "offset": status.offset, "chunkDigest": TrustWire.hash(bytes), "length": 3,
+        ])
+        let proof = try TrustWire.envelope("stream-chunks", payload: proofPayload, signer: sender)
+        assert((try? recovered.appendSigned(proof, contentLength: 2, grant: grant, receiver: receiver,
+                                            read: { fatalError("read mismatched framing") }, validate: {})) == nil)
+        let ack = try recovered.appendSigned(proof, contentLength: 3, grant: grant, receiver: receiver,
+                                             read: { bytes }, validate: {})
+        let fields = try StreamingControl.chunk.open(ack, key: receiver.publicKey)
+        assert(fields["offset"] as? Int64 == 6 && fields["prefixDigest"] as? String == TrustWire.hash(bytes + bytes))
+        assert(fields["requestHash"] as? String == TrustWire.hash(proofPayload))
+        try Data("corrupt".utf8).write(to: payload)
+        assert((try? StagedStream(directory: directory, maxBytes: 6)) == nil)
+    }
+
+    static func stagedPublicationRecovery() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stage = try StagedStream(directory: directory, maxBytes: 0)
+        let downloads = directory.appendingPathComponent("downloads")
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: false)
+        let original = downloads.appendingPathComponent("empty.bin")
+        try Data("original".utf8).write(to: original)
+        let checkpoint = try stage.status()
+        let sender = MacSigningIdentity(testKey: P256.Signing.PrivateKey())
+        let receiver = MacSigningIdentity(testKey: P256.Signing.PrivateKey())
+        let grant = try StagedStream.Grant(senderKey: sender.publicKey, sessionId: TrustWire.random(),
+                                           transferId: TrustWire.random(), manifestHash: TrustWire.hash(Data()),
+                                           fileId: TrustWire.random(), grantId: TrustWire.random())
+        let sourceTag = try TrustWire.random()
+        let fields = ["sessionId": grant.sessionId, "transferId": grant.transferId, "manifestHash": grant.manifestHash,
+                      "fileId": grant.fileId, "grantId": grant.grantId, "checkpointId": checkpoint.id,
+                      "size": 0, "digest": checkpoint.prefixDigest, "sourceTag": sourceTag] as [String: Any]
+        let proof = try TrustWire.envelope("stream-finish", payload: TrustWire.canonical(fields), signer: sender)
+        var publications = 0
+        let saved = try stage.finishSigned(proof, grant: grant, sourceTag: sourceTag, declaredSize: 0,
+                                          receiver: receiver, validate: {}) { url, size, digest in
+            let bytes = try Data(contentsOf: url)
+            assert(size == 0 && bytes.isEmpty && digest == TrustWire.hash(bytes))
+            let output = try ReceivedFileStore(directory: downloads).publishVerified(url, named: "empty.bin", validate: {})
+            assert(output.lastPathComponent == "empty (2).bin")
+            publications += 1
+        }
+        let reopened = try StagedStream(directory: directory, maxBytes: 0)
+        let recovered = try reopened.finishSigned(proof, grant: grant, sourceTag: sourceTag, declaredSize: 0,
+                                                 receiver: receiver, validate: { fatalError("old grant reused") }) { _, _, _ in
+            fatalError("published twice")
+        }
+        assert(saved.0 == 201 && recovered.0 == 200 && saved.1 == recovered.1 && publications == 1)
+        let files = try FileManager.default.contentsOfDirectory(atPath: downloads.path)
+        assert(Set(files) == ["empty.bin", "empty (2).bin"])
+    }
+
+    static func resumeStream() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let data = Data(repeating: 7, count: 1_048_579)
+        let size = Int64(data.count)
+        let sender = MacSigningIdentity(testKey: P256.Signing.PrivateKey())
+        let receiver = MacSigningIdentity(testKey: P256.Signing.PrivateKey())
+        let grant = try StagedStream.Grant(senderKey: sender.publicKey, sessionId: TrustWire.random(),
+                                           transferId: TrustWire.random(), manifestHash: TrustWire.hash(data),
+                                           fileId: TrustWire.random(), grantId: TrustWire.random())
+        let file = try StreamingOffer.File(fileId: grant.fileId, sourceTag: TrustWire.random(), name: "test", size: size, maxSize: size)
+        let client = StreamSender(sender: sender, receiverKey: receiver.publicKey, grant: grant, file: file)
+        var stage = try StagedStream(directory: directory, maxBytes: size)
+        var sent = [Int]()
+        var finalSaved = false
+        func attempt(_ source: Data) async throws -> Data {
+            let url = directory.appendingPathComponent("source")
+            try source.write(to: url)
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            return try await client.send(source: handle, persistFinal: { length, hash in
+                assert(length == size && hash == TrustWire.hash(data))
+                finalSaved = true
+            }) { op, proof, chunk in
+                switch op {
+                case "stream-status":
+                    return try stage.statusSigned(proof, grant: grant, sourceTag: file.sourceTag, receiver: receiver)
+                case "stream-chunks":
+                    sent.append(chunk!.count)
+                    let ack = try stage.appendSigned(proof, contentLength: chunk!.count, grant: grant, receiver: receiver,
+                                                     read: { chunk! }, validate: {})
+                    if sent.count == 1 { throw URLError(.networkConnectionLost) }
+                    return ack
+                case "stream-finish":
+                    return try stage.finishSigned(proof, grant: grant, sourceTag: file.sourceTag, declaredSize: size,
+                                                  receiver: receiver, validate: {}) { path, _, _ in
+                        let saved = try Data(contentsOf: path)
+                        assert(finalSaved && saved == data)
+                    }.1
+                default: fatalError(op)
+                }
+            }
+        }
+        do { _ = try await attempt(data); fatalError("expected lost reply") } catch URLError.networkConnectionLost {}
+        stage = try StagedStream(directory: directory, maxBytes: size)
+        var changed = data
+        changed[0] = 1
+        do { _ = try await attempt(changed); fatalError("accepted changed prefix") } catch TrustWire.Failure.invalidMessage {}
+        assert(!finalSaved && sent == [1_048_576])
+        let receipt = try await attempt(data)
+        let restored = try StagedStream(directory: directory, maxBytes: size)
+        let saved = try restored.savedReceipt(grant: grant, sourceTag: file.sourceTag, receiver: receiver)
+        assert(sent == [1_048_576, 3] && saved == receipt)
+    }
+
     static func main() async throws {
+        try await resumeStream()
+        try streamingOfferFixture()
+        try stagedStreamRecovery()
+        try stagedPublicationRecovery()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("quickdrop-lifecycle-\(UUID())")
         let suite = "quickdrop-lifecycle-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
@@ -279,6 +460,17 @@ struct LifecycleTests {
         let samePeer = NearbyPhones.Phone(id: "Renamed Phone", endpoint: endpoint, fingerprint: pin)
         check(panel.canRetry(on: samePeer), "retry matches verified key across rename")
         check(!panel.canRetry(on: NearbyPhones.Phone(id: "Phone", endpoint: endpoint, fingerprint: String(repeating: "b", count: 64))), "same display name cannot redirect recovery")
+        check(panel.sendStatus.isEmpty, "recovery does not interrupt Mac launch")
+        panel.sending = true
+        panel.cancelOutgoing(userInitiated: true)
+        panel.sending = false
+        check(!panel.hasUnfinishedBatch && !panel.canRetry(on: samePeer), "explicit stop disables retry")
+        let stoppedBatch = try recovery.load()
+        check(stoppedBatch?.state == "cancelled" && stoppedBatch?.receipts == interrupted.receipts,
+              "explicit stop retains saved receipts")
+        panel.sendStatus = ""
+        panel.restoreOutgoing()
+        check(panel.outgoingBatch == nil && panel.sendStatus.isEmpty, "cancel stays dismissed after restart")
         let cancel = Task { try TransferManifest.prepare(urls) }
         cancel.cancel()
         do { _ = try await cancel.value; fatalError("cancelled preparation accepted") } catch { checks += 1 }

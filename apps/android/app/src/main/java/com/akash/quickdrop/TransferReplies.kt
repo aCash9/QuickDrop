@@ -11,18 +11,21 @@ internal object TransferReplies {
 
     fun receipt(bytes: ByteArray, peer: VerifiedPeer, senderId: String, session: String?, transfer: String,
         manifest: TransferManifest, file: ManifestFile) {
-        val value = TransferWire.obj(TransferWire.verified(bytes, peer.publicKey, "receipt"),
+        val value = if (manifest.streaming) StreamingControl.RECEIPT.open(bytes, peer.publicKey)
+        else TransferWire.obj(TransferWire.verified(bytes, peer.publicKey, "receipt"),
             "digest", "fileId", "manifestHash", "receiverId", "senderId", "sessionId", "size", "status", "transferId")
         TransferWire.id(TransferWire.text(value, "sessionId"))
         val expected = mapOf("digest" to file.digest, "fileId" to file.fileId, "manifestHash" to manifest.hash,
             "receiverId" to peer.deviceId, "senderId" to senderId, "sessionId" to (session ?: value.getValue("sessionId")),
             "size" to file.size, "status" to "saved", "transferId" to transfer)
-        require(value == expected) { "Invalid save receipt." }
+        val additional = if (manifest.streaming) mapOf("mode" to StreamingOffer.MODE,
+            "sourceTag" to manifest.tags[manifest.files.indexOf(file)]) else emptyMap()
+        require(value == expected + additional) { "Invalid save receipt." }
     }
     fun page(bytes: ByteArray, peer: VerifiedPeer, senderId: String, session: String, transfer: String,
         manifest: TransferManifest, start: Int): Set<String> {
         require(start in 0..manifest.files.size)
-        val value = TransferWire.obj(TransferWire.verified(bytes, peer.publicKey, "receipts"),
+        val value = TransferWire.obj(TransferWire.verified(bytes, peer.publicKey, manifest.receiptOperation),
             "manifestHash", "nextIndex", "receipts", "sessionId", "startIndex", "transferId")
         val next = minOf(start + 100, manifest.files.size)
         require(value["manifestHash"] == manifest.hash && value["transferId"] == transfer && value["sessionId"] == session &&

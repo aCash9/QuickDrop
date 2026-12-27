@@ -28,6 +28,7 @@ internal class PhoneReceiver(
     private val progress: (String, TransferReceiver.Progress?) -> Unit,
     private val nearby: (NearbyMacs.Mac) -> Unit,
     private val saved: (String?, Int) -> Unit,
+    private val streamBatch: (String, List<StreamingOffer.File>) -> Unit,
     private val issue: (String, String) -> Unit,
     private val approveManifest: (ManifestConsent) -> Unit,
     private val compareIdentity: (String, String, String) -> CompletableFuture<Boolean> = { _, _, _ ->
@@ -70,7 +71,13 @@ internal class PhoneReceiver(
                     transfers = TransferReceiver(identity, engine,
                         TransferJournal(java.io.File(context.noBackupFilesDir, "v2-recovery")),
                         { runCatching { android.os.StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrNull() },
-                        ::newDownload, ::cleanupPending, approveManifest, android.os.SystemClock::elapsedRealtime)
+                        ::newDownload, ::cleanupPending, approveManifest, android.os.SystemClock::elapsedRealtime).also {
+                            it.onSenderCancelled = { sender ->
+                                issue("Transfer cancelled", "$sender cancelled the transfer. Files already saved are in Downloads.")
+                            }
+                            it.onStreamProgress = progress
+                            it.onStreamSaved = streamBatch
+                        }
                 }
             }.getOrNull()
             val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
@@ -186,11 +193,14 @@ internal class PhoneReceiver(
         if (path == "GET /v2/capabilities HTTP/1.1") {
             if (transfers == null) return reply("426 Upgrade Required")
             return reply("200 OK", body = TransferWire.json(mapOf(
-                "features" to listOf("mutual-p256", "manifest", "receipts"), "versions" to listOf(2))))
+                "features" to listOf("mutual-p256", "manifest", "receipts", StreamingOffer.MODE), "versions" to listOf(2))))
         }
         if (path.startsWith("POST /v2/")) {
             val operation = path.removePrefix("POST /v2/").removeSuffix(" HTTP/1.1")
-            if (operation !in setOf("offers", "files", "receipts", "cancel")) return reply("400 Bad Request")
+            if (operation !in setOf("offers", "files", "receipts", "cancel") &&
+                !(operation in setOf("stream-offers", "stream-status", "stream-chunks", "stream-finish", "stream-receipts"))) return reply("400 Bad Request")
+            if (operation.startsWith("stream-") && ("trailer" in fields || "expect" in fields ||
+                    path != "POST /v2/$operation HTTP/1.1")) return reply("400 Bad Request")
             val engine = transfers ?: return reply("426 Upgrade Required")
             val length = fields["content-length"]?.takeIf { it.matches(Regex("0|[1-9][0-9]*")) }?.toLongOrNull()
                 ?: return reply("400 Bad Request")
@@ -198,7 +208,12 @@ internal class PhoneReceiver(
             var proof = byteArrayOf()
             var active: String? = null
             try {
-                val result = if (operation == "files") {
+                val result = if (operation == "stream-chunks") {
+                    require(length in 1..1048576 && fields["content-type"] == "application/octet-stream")
+                    proof = TrustWire.decode(requireNotNull(fields["quickdrop-proof"]))
+                    require(proof.size <= 8192)
+                    engine.stream(operation, proof, length.toInt(), input)
+                } else if (operation == "files") {
                     require(length <= 1_073_741_824 && fields["content-type"] == "application/octet-stream")
                     proof = TrustWire.decode(fields["quickdrop-proof"] ?: error("Missing proof"))
                     require(proof.size <= 8192)
@@ -213,6 +228,11 @@ internal class PhoneReceiver(
                     require(length in 1..TransferWire.LIMIT && fields["content-type"] == "application/json")
                     proof = input.readNBytesCompat(length.toInt())
                     when (operation) {
+                        "stream-offers" -> engine.offer(proof, streaming = true)
+                        "stream-status", "stream-receipts", "stream-finish" -> engine.stream(operation, proof) { name, id, count ->
+                            reportSaved(name, id, count)
+                            status("Saved to Downloads.")
+                        }
                         "offers" -> engine.offer(proof)
                         "receipts" -> engine.receipts(proof)
                         else -> engine.cancel(proof)

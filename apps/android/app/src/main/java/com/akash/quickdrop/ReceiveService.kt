@@ -136,6 +136,7 @@ class ReceiveService : Service() {
                 accepted
             },
             approveManifest = { request ->
+                savedBatch.value = null
                 val offer = Offer(request.peer.verifiedName, request.manifest.files.size, null, request, request.decision)
                 if (!incoming.compareAndSet(null, offer)) offer.decision.complete(false)
                 if (!offer.decision.isDone) notifications.notify(2, notification("offers", "Receive from ${request.peer.verifiedName}?")
@@ -173,6 +174,9 @@ class ReceiveService : Service() {
                         main.postDelayed(::checkGrant, 1000)
                     }
                 }
+            } },
+            streamBatch = { peer, files -> main.post {
+                if (!destroyed && generation == currentGeneration) savedBatch.value = peer to files
             } },
             saved = { renamed, count -> main.post {
                 if (!destroyed && generation == currentGeneration) {
@@ -255,6 +259,7 @@ class ReceiveService : Service() {
         internal val hints = MutableStateFlow(emptyMap<String, Pair<NearbyMacs.Mac, Long>>())
         internal val receiving = MutableStateFlow(emptyMap<String, TransferReceiver.Progress>())
         internal val receiveIssue = MutableStateFlow<Pair<String, String>?>(null)
+        internal val savedBatch = MutableStateFlow<Pair<String, List<StreamingOffer.File>>?>(null)
         internal val savedName = MutableStateFlow<String?>(null)
         internal val savedCount = MutableStateFlow(0)
         internal val incoming = MutableStateFlow<Offer?>(null)

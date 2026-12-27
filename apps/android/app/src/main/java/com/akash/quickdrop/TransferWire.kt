@@ -100,10 +100,20 @@ internal data class ManifestFile(val digest: String, val fileId: String, val nam
     fun wire(): Map<String, Any> = mapOf("digest" to digest, "fileId" to fileId, "name" to name, "size" to size)
     val displayName get() = TransferWire.basename(name)
 }
-internal data class TransferManifest(val files: List<ManifestFile>, val hash: String) {
+internal data class TransferManifest(val files: List<ManifestFile>, val hash: String, val tags: List<String> = emptyList()) {
+    val streaming get() = tags.isNotEmpty()
+    val receiptOperation get() = if (streaming) "stream-receipts" else "receipts"
+    fun streamFiles() = files.mapIndexed { i, f -> mapOf("fileId" to f.fileId, "name" to f.name,
+        "length" to mapOf("kind" to "known", "value" to f.size), "maxSize" to f.size, "sourceTag" to tags[i]) }
+    fun streaming(tags: List<String>): TransferManifest {
+        require(tags.size == files.size)
+        tags.forEach { TransferWire.id(it) }
+        val next = copy(tags = tags)
+        return next.copy(hash = TrustWire.hash(TransferWire.json(mapOf("files" to next.streamFiles(), "mode" to StreamingOffer.MODE))))
+    }
     val total get() = files.sumOf { it.size }
     companion object {
-        fun parse(value: Any, hash: String): TransferManifest {
+        fun parse(value: Any, hash: String, localStream: Boolean = false): TransferManifest {
             val list = value as? List<*> ?: error("Expected files")
             require(list.size in 1..10000)
             val files = list.map {
@@ -111,17 +121,118 @@ internal data class TransferManifest(val files: List<ManifestFile>, val hash: St
                 ManifestFile(TransferWire.hash(TransferWire.text(f, "digest")),
                     TransferWire.id(TransferWire.text(f, "fileId")), TransferWire.text(f, "name"),
                     TransferWire.number(f, "size")).also { file ->
-                    file.displayName; require(file.size in 0..1_073_741_824)
+                    file.displayName; require(file.size in 0..(if (localStream) StreamingOffer.MAX_FILE_BYTES else 1_073_741_824L))
                 }
             }
             require(files.map { it.fileId }.toSet().size == files.size)
-            require(files.sumOf { it.size } <= 10_737_418_240L)
+            require(files.sumOf { it.size } <= if (localStream) StreamingOffer.MAX_BATCH_BYTES else 10_737_418_240L)
             require(TransferWire.hash(hash) == TrustWire.hash(TransferWire.json(list)))
             return TransferManifest(files, hash)
         }
-        fun create(files: List<ManifestFile>): TransferManifest {
+        fun create(files: List<ManifestFile>, localStream: Boolean = false): TransferManifest {
             val value = files.map { it.wire() }
-            return parse(TransferWire.parse(TransferWire.json(value)), TrustWire.hash(TransferWire.json(value)))
+            return parse(TransferWire.parse(TransferWire.json(value)), TrustWire.hash(TransferWire.json(value)), localStream)
         }
+    }
+}
+
+internal data class StreamingOffer(
+    val transferId: String,
+    val sessionId: String,
+    val manifestHash: String,
+    val files: List<File>,
+) {
+    data class File(val fileId: String, val sourceTag: String, val name: String, val size: Long?, val maxSize: Long)
+
+    companion object {
+        const val MODE = "stream-offset-v1"
+        const val MAX_FILE_BYTES = 64L * 1024 * 1024 * 1024
+        const val MAX_BATCH_BYTES = 2 * MAX_FILE_BYTES
+
+        fun open(body: ByteArray, senderKey: ByteArray): StreamingOffer {
+            val offer = TransferWire.obj(TransferWire.verified(body, senderKey, "stream-offers"),
+                "files", "manifestHash", "mode", "sessionId", "transferId")
+            require(offer["mode"] == MODE)
+            val rawFiles = offer["files"] as? List<*> ?: error("Expected files")
+            require(rawFiles.size in 1..10_000)
+            val ids = mutableSetOf<String>()
+            var total = 0L
+            val files = rawFiles.map { value ->
+                val file = TransferWire.obj(requireNotNull(value), "fileId", "length", "maxSize", "name", "sourceTag")
+                val max = TransferWire.number(file, "maxSize")
+                require(max <= MAX_FILE_BYTES && max <= MAX_BATCH_BYTES - total)
+                total += max
+                val length = file["length"]
+                val size = when ((length as? Map<*, *>)?.get("kind")) {
+                    "known" -> TransferWire.number(TransferWire.obj(length, "kind", "value"), "value")
+                        .also { require(it == max) }
+                    "unknown" -> {
+                        TransferWire.obj(length, "kind")
+                        null
+                    }
+                    else -> error("Invalid streaming length")
+                }
+                val id = TransferWire.id(TransferWire.text(file, "fileId"))
+                require(ids.add(id))
+                File(id, TransferWire.id(TransferWire.text(file, "sourceTag")),
+                    TransferWire.basename(TransferWire.text(file, "name")), size, max)
+            }
+            val hash = TransferWire.hash(TransferWire.text(offer, "manifestHash"))
+            require(hash == TrustWire.hash(TransferWire.json(mapOf("files" to rawFiles, "mode" to MODE))))
+            return StreamingOffer(TransferWire.id(TransferWire.text(offer, "transferId")),
+                TransferWire.id(TransferWire.text(offer, "sessionId")), hash, files)
+        }
+    }
+}
+
+/** Canonical control fields for streaming. Transfer state checks are separate from wire validation. */
+internal enum class StreamingControl(
+    val operation: String,
+    private val ids: String = "",
+    private val hashes: String = "",
+    private val values: String = "",
+) {
+    APPROVED("stream-approved", "grantId", values = "chunkMax expiresIn mode"),
+    DECISION("stream-decision", values = "decision mode"),
+    CHUNKS("stream-chunks", "fileId checkpointId grantId", "chunkDigest", "length offset"),
+    CHUNK("stream-chunk", "fileId checkpointId", "prefixDigest requestHash", "offset"),
+    STATUS_REQUEST("stream-status", "fileId requestId"),
+    STATUS_REPLY("stream-status", "fileId requestId checkpointId", "prefixDigest", "offset state"),
+    FINISH("stream-finish", "fileId checkpointId grantId sourceTag", "digest", "size"),
+    RECEIPT("stream-receipt", "fileId sourceTag", "digest receiverId senderId", "size mode status"),
+    RECEIPTS_REQUEST("stream-receipts", values = "startIndex"),
+    RECEIPTS_REPLY("stream-receipts", values = "startIndex nextIndex receipts");
+
+    private val idFields = ("sessionId transferId " + ids).trim().split(' ')
+    private val hashFields = ("manifestHash " + hashes).trim().split(' ')
+    private val valueFields = values.split(' ').filter(String::isNotEmpty)
+    private val keys = (idFields + hashFields + valueFields).toTypedArray()
+
+    fun open(body: ByteArray, key: ByteArray): Map<String, Any> {
+        val fields = TransferWire.obj(TransferWire.verified(body, key, operation), *keys)
+        idFields.forEach { TransferWire.id(TransferWire.text(fields, it)) }
+        hashFields.forEach { TransferWire.hash(TransferWire.text(fields, it)) }
+        fun number(field: String) = TransferWire.number(fields, field)
+        fun text(field: String) = TransferWire.text(fields, field)
+        for (field in valueFields) {
+            when (field) {
+                "mode" -> require(text(field) == StreamingOffer.MODE)
+                "chunkMax" -> require(number(field) == 1_048_576L)
+                "expiresIn" -> require(number(field) in 1..900)
+                "decision" -> require(text(field) in setOf("declined", "expired"))
+                "length" -> require(number(field) in 1..1_048_576)
+                "offset", "size" -> require(number(field) <= StreamingOffer.MAX_FILE_BYTES)
+                "state" -> require(text(field) in setOf("empty", "staged", "saved"))
+                "status" -> require(text(field) == "saved")
+                "startIndex", "nextIndex" -> require(number(field) <= 10_000)
+                "receipts" -> {
+                    val entries = fields[field] as? List<*> ?: error("Expected receipts array")
+                    require(entries.size <= 100)
+                    entries.forEach { RECEIPT.open(TransferWire.json(requireNotNull(it)), key) }
+                }
+                else -> error("Invalid streaming field")
+            }
+        }
+        return fields
     }
 }

@@ -87,6 +87,7 @@ final class ReceivePanel: ObservableObject {
     private var trustHandshake: MacTrustHandshake?
     let phones = NearbyPhones()
     @Published private(set) var receiver: UploadListener?
+    @Published private(set) var savedBatch: (sender: String, files: [TransferManifest.File], finalURL: URL)?
     @Published private(set) var lastSaved: URL?
     @Published private(set) var status = "Availability paused"
     @Published var sendStatus = ""
@@ -204,6 +205,18 @@ final class ReceivePanel: ObservableObject {
                 if let trustHandshake {
                     manifestReceiver = try ManifestReceiver(identity: signingIdentity, trust: trustHandshake, directory: downloads,
                         recovery: directory.appendingPathComponent("v2-recovery.json"))
+                    manifestReceiver?.onBatchSaved = { [weak self, weak manifestReceiver] peer, files, url in
+                        DispatchQueue.main.async {
+                            guard let self, let manifestReceiver, self.manifestReceiver === manifestReceiver else { return }
+                            self.savedBatch = (peer, files, url)
+                        }
+                    }
+                    manifestReceiver?.onSenderCancelled = { [weak self, weak manifestReceiver] sender in
+                        DispatchQueue.main.async {
+                            guard let self, let manifestReceiver, self.manifestReceiver === manifestReceiver else { return }
+                            self.receiveIssue = ("Transfer cancelled", "\(sender) cancelled the transfer. Files already saved are in Downloads.")
+                        }
+                    }
                     manifestReceiver?.onProgress = { [weak self, weak manifestReceiver] value in
                         DispatchQueue.main.async {
                             guard let self, let manifestReceiver, self.manifestReceiver === manifestReceiver else { return }
@@ -269,6 +282,7 @@ final class ReceivePanel: ObservableObject {
                 }
             }, saved: { [weak self] file in
                 DispatchQueue.main.async {
+                    if self?.savedBatch?.finalURL != file { self?.savedBatch = nil }
                     self?.lastSaved = file
                     self?.status = "Saved to Downloads"
                 }
@@ -383,7 +397,7 @@ final class ReceivePanel: ObservableObject {
         notifyRequest?(consent.id, "A verified device wants to send files")
     }
 
-    func dismissSaved() { lastSaved = nil }
+    func dismissSaved() { lastSaved = nil; savedBatch = nil }
 
     func focusRequest(_ id: String) {
         if let index = incoming.firstIndex(where: { $0.id == id }) { incoming.insert(incoming.remove(at: index), at: 0) }

@@ -80,17 +80,19 @@ extension ReceivePanel {
 
 @MainActor
 extension ReceivePanel {
-    var hasUnfinishedBatch: Bool { outgoingBatch.map { !$0.complete } ?? false }
+    var hasUnfinishedBatch: Bool { outgoingBatch.map { !$0.complete && $0.state != "cancelled" } ?? false }
 
     func restoreOutgoing() {
         do {
             let recovered = try outgoingRecovery.load()
             recoveryError = nil
-            outgoingBatch = recovered?.state == "abandoned" ? nil : recovered
+            outgoingBatch = recovered.flatMap { ["abandoned", "cancelled"].contains($0.state) ? nil : $0 }
             if let batch = outgoingBatch, !batch.complete {
                 completedFiles = batch.receipts.count; totalFiles = batch.files.count
                 transferDevice = batch.destinationName
+                #if !os(macOS)
                 sendStatus = "Transfer interrupted."
+                #endif
             }
         } catch {
             recoveryError = "Transfer recovery could not be read. Preserve outgoing-v2.json and resolve it before sending again."
@@ -98,7 +100,7 @@ extension ReceivePanel {
     }
 
     func canRetry(on phone: NearbyPhones.Phone) -> Bool {
-        guard let batch = outgoingBatch, !batch.complete, !sending, recoveryError == nil else { return false }
+        guard let batch = outgoingBatch, hasUnfinishedBatch, !sending, recoveryError == nil else { return false }
         if let key = batch.receiverKey { return trustStore.key(forTLSPin: phone.fingerprint) == key }
         return phone.fingerprint == batch.destinationPin
     }
@@ -155,8 +157,12 @@ extension ReceivePanel {
             do {
                 try batch.checkRetention()
                 guard identity.deviceId == batch.senderId else { throw TrustWire.Failure.revoked }
-                let manifest = try batch.manifest
-                try await uploader.requireManifestSupport()
+                let supportsStream = try await uploader.requireManifestSupport()
+                let streaming = StreamingOffer.enabled && supportsStream
+                guard batch.streamTags == nil || streaming else { throw PhoneUpload.UploadError.unsupported }
+                if !streaming || (batch.receiverKey != nil && batch.streamTags == nil) {
+                    _ = try TransferManifest(batch.files.map(\.object), hash: batch.manifestHash)
+                }
                 _ = try await uploader.pair(identity: identity, store: trustStore, peerName: phone.id) { name, code in
                     await self.confirmIdentity(name: name, code: code)
                 }
@@ -164,12 +170,16 @@ extension ReceivePanel {
                 guard let session = uploader.authenticated, let current = outgoingBatch,
                       current.receiverKey == nil || current.receiverKey == session.receiverKey else { throw TrustWire.Failure.revoked }
                 var bound = current
+                if streaming && bound.receiverKey == nil {
+                    bound.streamTags = try bound.files.map { _ in try TrustWire.random() }
+                }
+                let manifest = try bound.manifest
                 bound.receiverKey = session.receiverKey
                 try saveOutgoing(bound)
                 let revision = trustStore.revision
                 // A previous process may have left an unfinished grant alive. Revoke it with
                 // fresh proof before requesting new consent for the same immutable transfer.
-                try await uploader.cancel(transferId: batch.transferId, identity: identity)
+                if !manifest.streaming { try await uploader.cancel(transferId: batch.transferId, identity: identity) }
                 try Task.checkCancellation()
                 sendStatus = "Waiting for approval…"
                 let grant = try await uploader.offer(manifest: manifest, transferId: batch.transferId, identity: identity)
@@ -189,8 +199,10 @@ extension ReceivePanel {
                     let access = source.startAccessingSecurityScopedResource()
                     defer { if access { source.stopAccessingSecurityScopedResource() } }
                     sendStatus = "Preparing…"
-                    let validation = Task.detached { try TransferManifest.validateSource(source, against: file) }
-                    try await withTaskCancellationHandler { try await validation.value } onCancel: { validation.cancel() }
+                    if !manifest.streaming {
+                        let validation = Task.detached { try TransferManifest.validateSource(source, against: file) }
+                        try await withTaskCancellationHandler { try await validation.value } onCancel: { validation.cancel() }
+                    }
                     try Task.checkCancellation()
                     sendStatus = "Sending…"
                     updateProgress()
@@ -233,7 +245,7 @@ extension ReceivePanel {
                 else if case PhoneUpload.UploadError.rejected(409) = error { sendStatus = "Phone busy or unavailable. Try again shortly." }
                 else if case PhoneUpload.UploadError.rejected(403) = error { sendStatus = "Declined or timed out." }
                 else { sendStatus = "Couldn’t finish sending. Check the receiving device." }
-                if let current = outgoingBatch, !current.complete {
+                if let current = outgoingBatch, !current.complete, current.streamTags == nil {
                     // Independent task can revoke while the failed/cancelled file task unwinds.
                     Task { try? await uploader.cancel(transferId: current.transferId, identity: identity) }
                 }
@@ -272,9 +284,15 @@ extension ReceivePanel {
         progressDetail = "\(sent) of \(total)"
     }
 
-    func cancelOutgoing() {
+    func cancelOutgoing(userInitiated: Bool = false) {
         guard sending else { return }
         outgoingTask?.cancel()
+        if userInitiated, var batch = outgoingBatch, !batch.complete {
+            // Preserve receipts for the result view, but never resume an explicit stop.
+            batch.state = "cancelled"
+            do { try saveOutgoing(batch) }
+            catch { recoveryError = "Couldn’t save the cancellation." }
+        }
         activeUploader?.close()
         comparisons.forEach { $0.decision.resolve("declined") }
         if let batch = outgoingBatch, let uploader = activeUploader, let identity = signingIdentity {

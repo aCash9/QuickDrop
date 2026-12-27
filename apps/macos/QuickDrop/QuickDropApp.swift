@@ -19,7 +19,7 @@ private struct QuickDropPanel: View {
     private enum Page { case home, devices, forgot, qrError, declined }
     @State private var page: Page = .home
     @State private var forgetting: TrustedDevice?
-    @State private var inspecting: String?
+    @State private var minimized = false
     @State private var pendingLegacy: NearbyPhones.Phone?
     @State private var changedCode: UUID?
     @State private var thumbnail: NSImage?
@@ -27,23 +27,27 @@ private struct QuickDropPanel: View {
     @State private var stoppingReceive: String?
     @State private var contentHeight: CGFloat = 180
     @ObservedObject var model: ReceivePanel
+    var resize: (CGFloat) -> Void
     var body: some View { panel(model: model) }
 
     private func panel(model: ReceivePanel) -> some View {
         ReceiveControls(model: model, phones: phones) { model, phones in
             ScrollView { VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Image(systemName: "arrow.left.arrow.right")
-                        .font(.title2)
-                        .foregroundStyle(.primary)
-                    Text("QuickDrop").font(.system(size: 16, weight: .semibold))
+                    if page == .devices {
+                        headerButton("Back", "arrow.left") {
+                            if forgetting != nil { forgetting = nil } else { page = .home }
+                        }
+                        Text("Paired devices").font(.system(size: 17, weight: .semibold))
+                    } else {
+                        Image(systemName: "arrow.left.arrow.right").font(.title2)
+                        Text("QuickDrop").font(.system(size: 16, weight: .semibold))
+                    }
                     Spacer()
-                    if atHome {
+                    if atHome && !model.sending {
                         headerButton("Show QR code", "qrcode", showQR)
                         headerButton("Pause sharing", "pause.fill") { model.stop() }
                         headerButton("Paired devices", "ellipsis") { page = .devices }
-                    } else if page == .devices {
-                        headerButton("Close", "xmark") { forgetting = nil; page = .home }
                     } else if model.availability.paused && page == .home {
                         headerButton("Resume sharing", "play.fill") { model.start() }
                         headerButton("Paired devices", "ellipsis") { page = .devices }
@@ -55,7 +59,12 @@ private struct QuickDropPanel: View {
                     Button("Quit QuickDrop") { NSApp.terminate(nil) }
                 }
 
-                if atHome { nearby } else {
+                if minimized && transferActive && page == .home { transferStrip }
+                if atHome {
+                    if !model.sending { nearby }
+                } else if page == .devices && model.incoming.isEmpty && model.comparisons.isEmpty && model.legacyIncoming.isEmpty {
+                    optionsView
+                } else {
                     VStack(alignment: .leading, spacing: 12) { activeScreen }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
@@ -63,7 +72,10 @@ private struct QuickDropPanel: View {
             }
             .padding(16)
             .frame(width: 360, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = ceil($0) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                contentHeight = ceil($0)
+                resize(min(contentHeight, 600))
+            }
             }
             .frame(width: 360, height: min(contentHeight, 600))
             .scrollBounceBehavior(.basedOnSize)
@@ -80,7 +92,11 @@ private struct QuickDropPanel: View {
                 phones.stop()
                 if model.receiver != nil && !model.sending { phones.start() }
             }
-            .onChange(of: model.sending) { _, _ in stopping = false }
+            .onChange(of: model.sending) { _, _ in stopping = false; minimized = false }
+            .onChange(of: model.receiving?.grantId) { _, _ in
+                stoppingReceive = nil
+                if !model.sending { minimized = false }
+            }
             .onChange(of: model.comparisons.first?.id) { _, id in
                 if id != nil { model.qr = nil; page = .home }
             }
@@ -102,10 +118,31 @@ private struct QuickDropPanel: View {
         }
     }
 
+    private var transferActive: Bool { model.receiving != nil || (model.sending && model.sendStatus == "Sending…") }
+    private var transferStrip: some View {
+        let incoming = model.sending ? nil : model.receiving
+        let fraction = incoming.map { Double($0.bytes) / Double(max(1, $0.total)) } ?? model.byteProgress
+        return Button {
+            model.qr = nil
+            minimized = false
+        } label: {
+            VStack(spacing: 8) {
+                HStack {
+                    Text(incoming.map { "Receiving from " + $0.sender } ?? "Sending to " + model.transferDevice)
+                        .lineLimit(1).fontWeight(.semibold)
+                    Spacer()
+                    Text(fraction.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
+                    Image(systemName: "chevron.right").accessibilityHidden(true)
+                }
+                ProgressView(value: fraction, total: 1).tint(.blue)
+            }.padding(12).background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+        }.buttonStyle(.plain)
+    }
+
     private var atHome: Bool {
         model.comparisons.isEmpty && model.incoming.isEmpty && model.legacyIncoming.isEmpty &&
-        !model.pairing && !model.sending && model.receiving == nil && model.receipt == nil &&
-        model.sendStatus.isEmpty && reviewing == nil && model.lastSaved == nil &&
+        !model.pairing && ((minimized && transferActive) || (!model.sending && model.receiving == nil &&
+        model.receipt == nil && model.sendStatus.isEmpty && model.lastSaved == nil)) && reviewing == nil &&
         model.qr == nil && model.receiveIssue == nil && model.pairingResult == nil && page == .home && pendingLegacy == nil &&
         model.receiver != nil && model.trustStatus == nil && model.recoveryError == nil
     }
@@ -120,7 +157,7 @@ private struct QuickDropPanel: View {
 
     private func quiet(_ label: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(label).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 35).contentShape(Rectangle())
+            Text(label).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 36).background(.primary.opacity(0.1), in: Capsule()).contentShape(Capsule())
         }.buttonStyle(.plain)
     }
 
@@ -186,13 +223,13 @@ private struct QuickDropPanel: View {
             hero(model.pairingName ?? "Phone", detail: "Connecting…")
             hint("Keep both devices nearby.")
             quiet("Cancel") { model.cancelPairing() }
-        } else if model.sending {
+        } else if model.sending && !minimized {
             sendingView
-        } else if let progress = model.receiving {
+        } else if let progress = model.receiving, !minimized {
             receivingView(progress)
         } else if let receipt = model.receipt {
             message("checkmark", receipt, countLabel(model.totalFiles)) { model.receipt = nil }
-        } else if !model.sendStatus.isEmpty {
+        } else if !model.sendStatus.isEmpty && !model.sending {
             failedView
         } else if let result = model.pairingResult {
             let paired = result.hasPrefix("Paired with ")
@@ -203,12 +240,24 @@ private struct QuickDropPanel: View {
                     paired ? "Done" : "Start again") { model.pairingResult = nil }
         } else if let issue = model.receiveIssue {
             message("exclamationmark.circle", issue.title, issue.detail) { model.receiveIssue = nil }
-        } else if let saved = model.lastSaved {
-            message("checkmark", "Saved to Downloads", saved.lastPathComponent, "Open Downloads") {
-                NSWorkspace.shared.activateFileViewerSelecting([saved])
-                model.dismissSaved()
+        } else if let saved = model.lastSaved, model.receiving == nil {
+            HStack {
+                Image(systemName: "checkmark").frame(width: 38, height: 38).background(.primary.opacity(0.08), in: Circle())
+                VStack(alignment: .leading) {
+                    title("Saved to Downloads")
+                    if let batch = model.savedBatch { hint("From " + batch.sender) }
+                }
             }
-            quiet("Done") { model.dismissSaved() }
+            if let batch = model.savedBatch, batch.files.count > 1 {
+                fileList(batch.files)
+            } else { hint(saved.lastPathComponent) }
+            HStack(spacing: 10) {
+                quiet("Done") { model.dismissSaved() }.frame(width: 100)
+                primary("Open Downloads") {
+                    NSWorkspace.shared.activateFileViewerSelecting([saved])
+                    model.dismissSaved()
+                }
+            }
         } else if let phone = reviewing {
             review(phone)
         } else if let qr = model.qr {
@@ -264,18 +313,21 @@ private struct QuickDropPanel: View {
         let photo = single && isPhoto(list[0].basename)
         hero(request.sender)
         title(photo ? "Receive this photo?" : single ? "Receive this file?" : "Receive \(list.count) files?")
-        hint((single ? list[0].basename : countLabel(list.count)) + " · " + sizeLabel(request.manifest.total))
-        if !single {
-            if inspecting == request.id {
-                ForEach(list, id: \.fileId) { file in fileRow(file.basename, file.size) }
-            }
-            quiet(inspecting == request.id ? "Hide files" : "View all files") {
-                inspecting = inspecting == request.id ? nil : request.id
-            }
-        }
-        hint("Files go to Downloads.")
+        if single { fileRow(list[0].basename, list[0].size) }
+        else { fileList(list).id(request.id) }
+        Label("Saves to Downloads", systemImage: "folder").foregroundStyle(.secondary)
         if request.storageUnknown { hint("Free space is unknown. Saving may fail.") }
         consent(request.decision)
+    }
+
+    private func fileList(_ files: [TransferManifest.File]) -> some View {
+        DisclosureGroup(countLabel(files.count) + " · " + sizeLabel(files.reduce(0) { $0 + $1.size })) {
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    ForEach(files, id: \.fileId) { file in fileRow(file.basename, file.size) }
+                }
+            }.frame(height: min(208, CGFloat(files.count) * 50))
+        }.disclosureGroupStyle(FileDisclosure())
     }
 
     private func isPhoto(_ name: String) -> Bool {
@@ -291,7 +343,7 @@ private struct QuickDropPanel: View {
             Image(systemName: isPhoto(name) ? "photo" : "doc").frame(width: 32, height: 32)
                 .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading) {
-                Text(name).fontWeight(.semibold)
+                Text(name).fontWeight(.semibold).lineLimit(1).truncationMode(.middle).help(name)
                 if let bytes { hint(sizeLabel(bytes)) }
             }
             Spacer()
@@ -351,27 +403,46 @@ private struct QuickDropPanel: View {
         switch page {
         case .devices:
             if let device = forgetting {
-                message("shield", "Forget \(device.displayName)?", "Active transfers will stop. Pair again before sharing. Saved files stay in Downloads.", "Cancel") { forgetting = nil }
-                quiet("Forget device") {
-                    model.forgetDevice(device.id)
-                    forgetting = nil
-                    page = .forgot
-                }
+                VStack(alignment: .leading, spacing: 14) {
+                    hero(device.displayName)
+                    title("Forget this device?")
+                    hint("Active transfers will stop. Saved files will stay in Downloads. Pair again to resume sharing.")
+                    HStack(spacing: 10) {
+                        quiet("Cancel") { forgetting = nil }
+                        Button(role: .destructive) {
+                            model.forgetDevice(device.id)
+                            forgetting = nil
+                            page = .forgot
+                        } label: {
+                            Text("Forget device").fontWeight(.semibold).foregroundStyle(.red)
+                                .frame(maxWidth: .infinity, minHeight: 36).background(.red.opacity(0.15), in: Capsule())
+                        }.buttonStyle(.plain)
+                    }
+                }.padding(14).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
             } else if model.trustedDevices.isEmpty {
                 message("shield", "No paired devices", "Pair with a nearby device to see it here.", "Find devices") { page = .home }
             } else {
-                title("Paired devices")
                 ForEach(model.trustedDevices) { device in
                     VStack(alignment: .leading, spacing: 12) {
-                        DisclosureGroup {
-                            Button("Forget device…", role: .destructive) { forgetting = device }
-                                .padding(.vertical, 6)
-                        } label: { hero(device.displayName) }
+                        HStack {
+                            hero(device.displayName)
+                            Menu {
+                                Button("Forget device…", systemImage: "trash", role: .destructive) { forgetting = device }
+                            } label: {
+                                Image(systemName: "ellipsis").frame(width: 32, height: 32)
+                                    .background(.primary.opacity(0.08), in: Circle())
+                            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                                .accessibilityLabel("Options for " + device.displayName)
+                        }
                         Divider()
-                        Toggle("Clipboard Sync", isOn: Binding(
-                            get: { model.clipboardPeers.contains(device.id) },
-                            set: { model.setClipboard($0, for: device.id) })).toggleStyle(.switch)
-                    }.padding(14).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+                        HStack {
+                            Text("Clipboard Sync")
+                            Spacer()
+                            Toggle("Clipboard Sync", isOn: Binding(
+                                get: { model.clipboardPeers.contains(device.id) },
+                                set: { model.setClipboard($0, for: device.id) })).labelsHidden().toggleStyle(.switch).tint(.blue)
+                        }
+                    }.padding(14).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
                 }
             }
         case .forgot:
@@ -473,16 +544,24 @@ private struct QuickDropPanel: View {
                 stoppingReceive = nil
             }
         } else {
-            route(incoming: true)
+            hero(progress.sender)
             if progress.bytes == progress.total {
                 title("Checking files…")
                 hint("Waiting for the save to finish.")
             } else {
-                title("Receiving from \(progress.sender)")
-                hint(sizeLabel(progress.total))
-                ProgressView(value: Double(progress.bytes), total: Double(max(1, progress.total)))
+                HStack {
+                    title(progress.count > 0 ? "Receiving · \(progress.index) of \(progress.count)" : "Receiving")
+                    Spacer()
+                    Text("\(progress.bytes * 100 / max(1, progress.total))%").bold().foregroundStyle(.blue)
+                }
+                if !progress.name.isEmpty { Text(progress.name).lineLimit(1).truncationMode(.middle).help(progress.name) }
+                ProgressView(value: Double(progress.bytes), total: Double(max(1, progress.total))).tint(.blue)
                 Text("\(sizeLabel(progress.bytes)) of \(sizeLabel(progress.total))").monospacedDigit().bold()
-                quiet("Cancel transfer") { stoppingReceive = progress.grantId }
+                if progress.speed > 0 { hint(sizeLabel(progress.speed) + "/s · \(max(1, (progress.total - progress.bytes) / progress.speed)) sec left") }
+                HStack {
+                    quiet("Stop…") { stoppingReceive = progress.grantId }
+                    primary("Minimize") { minimized = true }
+                }
             }
         }
     }
@@ -490,14 +569,13 @@ private struct QuickDropPanel: View {
     @ViewBuilder private var sendingView: some View {
         let summary = countLabel(model.totalFiles) + (model.outgoingBatch.map { " · " + sizeLabel($0.files.reduce(0) { $0 + $1.size }) } ?? "")
         if stopping {
-            stopView { stopping = false } stop: { stopping = false; model.cancelOutgoing() }
+            stopView { stopping = false } stop: { stopping = false; model.cancelOutgoing(userInitiated: true) }
         } else if model.sendStatus == "Preparing…" || model.sendStatus == "Connecting…" {
             hero(model.transferDevice, detail: model.sendStatus)
             title(model.sendStatus == "Preparing…" ? "Preparing files…" : "Connecting…")
             hint(summary)
             quiet("Cancel") { stopping = true }
         } else {
-            route(incoming: false)
             if model.byteProgress >= 1 && model.sendStatus == "Sending…" {
                 title("Confirming delivery…")
                 hint("Waiting for the save to finish.")
@@ -507,13 +585,26 @@ private struct QuickDropPanel: View {
                 if let code = model.legacyPairing { codeBlock(code) }
                 quiet("Cancel") { stopping = true }
             } else {
-                title(model.sendStatus == "Sending…" ? "Sending to \(model.transferDevice)" : model.sendStatus)
-                hint(model.legacyPairing == nil ? summary : "Legacy sharing · Unverified")
+                hero(model.transferDevice, detail: model.legacyPairing == nil ? nil : "Legacy sharing · Unverified")
+                HStack {
+                    title("Sending · \(min(model.completedFiles + 1, model.totalFiles)) of \(model.totalFiles)")
+                    Spacer()
+                    Text(model.byteProgress.formatted(.percent.precision(.fractionLength(0)))).bold().foregroundStyle(.blue)
+                }
+                if let batch = model.outgoingBatch, let file = batch.files.first(where: { batch.receipts[$0.fileId] == nil }) {
+                    Text(file.basename).lineLimit(1).truncationMode(.middle).help(file.basename)
+                }
                 if !model.progressDetail.isEmpty {
-                    ProgressView(value: model.byteProgress, total: 1)
+                    ProgressView(value: model.byteProgress, total: 1).tint(.blue)
                     Text(model.progressDetail).monospacedDigit().bold()
                 }
-                quiet("Cancel transfer") { stopping = true }
+                if let meter = model.meter, let eta = meter.eta(), meter.speed() > 0 {
+                    hint(sizeLabel(Int64(meter.speed())) + "/s · \(max(1, Int(eta))) sec left")
+                }
+                HStack {
+                    quiet("Stop…") { stopping = true }
+                    primary("Minimize") { minimized = true }
+                }
             }
         }
     }
@@ -532,7 +623,6 @@ private struct QuickDropPanel: View {
         let response = picker.runModal()
         model.showPanel?()
         guard response == .OK, !picker.urls.isEmpty else {
-            if reviewing == nil { reviewing = phone; files = [] }
             return
         }
         sizes = [:]
@@ -554,27 +644,20 @@ private struct QuickDropPanel: View {
             if files.isEmpty {
                 message("exclamationmark.circle", "No files selected", "Choose photos or files to send to \(live.id).", "Choose files") { choose(live) }
                 quiet("Back", leaveReview)
-            } else if let large = files.first(where: { (sizes[$0] ?? 0) > 1_073_741_824 }) {
-                message("exclamationmark.circle", "File too large", "\(large.lastPathComponent) exceeds the 1 GiB limit. Choose a smaller file.", "Choose files") { choose(live) }
+            } else if let large = files.first(where: { (sizes[$0] ?? 0) > (StreamingOffer.enabled ? StreamingOffer.maxFileBytes : 1_073_741_824) }) {
+                message("exclamationmark.circle", "File too large", "\(large.lastPathComponent) exceeds the \(StreamingOffer.enabled ? 64 : 1) GiB limit. Choose a smaller file.", "Choose files") { choose(live) }
                 quiet("Back", leaveReview)
             } else {
-                let problem = TransferManifest.selectionFailure(files.map { sizes[$0] })
+                let problem = TransferManifest.selectionFailure(files.map { sizes[$0] }, localStream: StreamingOffer.enabled)
+                heading(live)
                 HStack {
-                    heading(live)
-                    if model.recoveryError == nil && problem == nil {
-                        primary(files.count == 1 && isPhoto(files[0].lastPathComponent) ? "Send photo" : "Send " + countLabel(files.count)) {
-                            if model.hasUnfinishedBatch { model.abandonOutgoing() }
-                            guard model.recoveryError == nil else { return }
-                            model.sendVerified(files, to: live)
-                            leaveReview()
-                        }.frame(width: 128)
-                    }
-                }
-                HStack {
-                    Button("Back", action: leaveReview)
+                    title("Selected files")
                     Spacer()
-                    Button("Change selection") { choose(live) }
-                }.buttonStyle(.plain).padding(.vertical, 6)
+                    Button { choose(live) } label: {
+                        Label("Edit", systemImage: "pencil").padding(.horizontal, 12).frame(height: 32)
+                            .background(.primary.opacity(0.1), in: Capsule())
+                    }.buttonStyle(.plain)
+                }
                 if model.recoveryError != nil {
                     hint("Couldn’t open the previous transfer. Reopen QuickDrop and try again.")
                 } else if let problem { hint(problem.localizedDescription) }
@@ -596,7 +679,7 @@ private struct QuickDropPanel: View {
                                     }
                                 }
                             }.frame(height: min(224, CGFloat(files.count) * 62))
-                        }.id(files)
+                        }.disclosureGroupStyle(FileDisclosure()).id(files)
                     }
                 }.task(id: files) {
                     let selection = files
@@ -614,6 +697,17 @@ private struct QuickDropPanel: View {
                     guard !Task.isCancelled else { return }
                     sizes = result.0
                     thumbnail = result.1.map { NSImage(cgImage: $0, size: .zero) }
+                }
+                HStack {
+                    quiet("Back", leaveReview)
+                    if model.recoveryError == nil && problem == nil {
+                        primary(files.count == 1 && isPhoto(files[0].lastPathComponent) ? "Send photo" : "Send " + countLabel(files.count)) {
+                            if model.hasUnfinishedBatch { model.abandonOutgoing() }
+                            guard model.recoveryError == nil else { return }
+                            model.sendVerified(files, to: live)
+                            leaveReview()
+                        }.frame(width: 172)
+                    }
                 }
 
             }
@@ -641,9 +735,32 @@ private struct QuickDropPanel: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
+            if known, model.canRetry(on: phone), let batch = model.outgoingBatch,
+               (try? batch.checkRetention()) != nil {
+                quiet("Retry previous transfer (\(countLabel(batch.files.count)))") {
+                    model.retryOutgoing(to: phone)
+                }
+            }
         }
     }
 
+}
+
+private struct FileDisclosure: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 8) {
+            Button { configuration.isExpanded.toggle() } label: {
+                HStack {
+                    Image(systemName: "doc.on.doc")
+                    configuration.label.fontWeight(.semibold)
+                    Spacer()
+                    Image(systemName: configuration.isExpanded ? "chevron.up" : "chevron.down")
+                }.padding(.horizontal, 12).frame(minHeight: 42)
+                    .background(.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 11))
+            }.buttonStyle(.plain).accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+            if configuration.isExpanded { configuration.content }
+        }
+    }
 }
 
 private struct ReceiveControls<Content: View>: View {
@@ -657,20 +774,39 @@ private struct ReceiveControls<Content: View>: View {
 private final class QuickDropDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let model = ReceivePanel()
     private var item: NSStatusItem!
-    private let popover = NSPopover()
+    private let panel = TransferPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 180),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+    private var panelHeight: CGFloat = 180
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "arrow.left.arrow.right.circle", accessibilityDescription: "QuickDrop")
         item.button?.target = self
         item.button?.action = #selector(togglePanel)
-        popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: QuickDropPanel(phones: model.phones, model: model))
+        item.button?.sendAction(on: .leftMouseDown)
+        panel.title = "QuickDrop"
+        panel.hidesOnDeactivate = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        let view = QuickDropPanel(phones: model.phones, model: model, resize: { [weak self] height in
+            DispatchQueue.main.async {
+                self?.panelHeight = height
+                self?.positionPanel()
+            }
+        }).clipShape(RoundedRectangle(cornerRadius: 18))
+          .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.12)))
+        let hosting = NSHostingController(rootView: view)
+        hosting.sizingOptions = []
+        panel.contentViewController = hosting
         model.showPanel = { [weak self] in self?.openPanel() }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
         model.notifyRequest = { [weak self] id, message in
-            guard let self, !self.popover.isShown else { return }
+            guard let self, !self.panel.isVisible else { return }
             let content = UNMutableNotificationContent()
             content.title = "QuickDrop"
             content.body = message
@@ -681,14 +817,59 @@ private final class QuickDropDelegate: NSObject, NSApplicationDelegate, UNUserNo
         model.restoreOutgoing()
         model.observeAvailability()
         if !UserDefaults.standard.bool(forKey: "nearby-paused") { model.start() }
+        if !ProcessInfo.processInfo.arguments.contains("--background") { openPanel() }
     }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openPanel()
+        return false
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        panel.orderOut(nil)
+    }
+
     @objc private func togglePanel() {
-        if popover.isShown { popover.performClose(nil) } else { openPanel() }
+        // Clicking the status item can move focus away from a visible panel.
+        if panel.isVisible { panel.orderOut(nil) }
+        else { openPanel() }
     }
+
     private func openPanel() {
-        guard !popover.isShown, let button = item.button else { return }
+        // The status window can briefly have a placeholder frame during launch.
+        DispatchQueue.main.async { [weak self] in self?.presentPanel(attempt: 0) }
+    }
+
+    private func presentPanel(attempt: Int) {
+        guard positionPanel(allowFallback: attempt >= 20) else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                self?.presentPanel(attempt: attempt + 1)
+            }
+            return
+        }
         NSApp.activate()
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
+    }
+
+    @discardableResult
+    private func positionPanel(allowFallback: Bool = false) -> Bool {
+        guard let screen = item.button?.window?.screen ?? NSScreen.main else { return allowFallback }
+        let bounds = screen.visibleFrame
+        let anchor = item.button.flatMap { button -> NSRect? in
+            guard let window = button.window, window.isVisible else { return nil }
+            let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+            guard !frame.isEmpty, frame.midX > screen.frame.minX + frame.width,
+                  frame.midX < screen.frame.maxX,
+                  abs(frame.maxY - screen.frame.maxY) <= NSStatusBar.system.thickness else { return nil }
+            return frame
+        }
+        guard anchor != nil || allowFallback else { return false }
+        let center = anchor?.midX ?? bounds.maxX - 186
+        let x = min(max(bounds.minX + 6, center - 180), bounds.maxX - 366)
+        panel.setFrame(NSRect(x: x.rounded(), y: bounds.maxY - 5 - panelHeight,
+                              width: 360, height: panelHeight), display: true)
+        panel.invalidateShadow()
+        return true
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                            withCompletionHandler completionHandler: @escaping () -> Void) {
@@ -699,4 +880,10 @@ private final class QuickDropDelegate: NSObject, NSApplicationDelegate, UNUserNo
             completionHandler()
         }
     }
+}
+
+
+private final class TransferPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { orderOut(nil) }
 }
