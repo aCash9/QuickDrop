@@ -460,6 +460,17 @@ struct LifecycleTests {
         let samePeer = NearbyPhones.Phone(id: "Renamed Phone", endpoint: endpoint, fingerprint: pin)
         check(panel.canRetry(on: samePeer), "retry matches verified key across rename")
         check(!panel.canRetry(on: NearbyPhones.Phone(id: "Phone", endpoint: endpoint, fingerprint: String(repeating: "b", count: 64))), "same display name cannot redirect recovery")
+        check(panel.sendStatus.isEmpty, "recovery does not interrupt Mac launch")
+        panel.sending = true
+        panel.cancelOutgoing(userInitiated: true)
+        panel.sending = false
+        check(!panel.hasUnfinishedBatch && !panel.canRetry(on: samePeer), "explicit stop disables retry")
+        let stoppedBatch = try recovery.load()
+        check(stoppedBatch?.state == "cancelled" && stoppedBatch?.receipts == interrupted.receipts,
+              "explicit stop retains saved receipts")
+        panel.sendStatus = ""
+        panel.restoreOutgoing()
+        check(panel.outgoingBatch == nil && panel.sendStatus.isEmpty, "cancel stays dismissed after restart")
         let cancel = Task { try TransferManifest.prepare(urls) }
         cancel.cancel()
         do { _ = try await cancel.value; fatalError("cancelled preparation accepted") } catch { checks += 1 }

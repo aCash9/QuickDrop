@@ -569,7 +569,7 @@ private struct QuickDropPanel: View {
     @ViewBuilder private var sendingView: some View {
         let summary = countLabel(model.totalFiles) + (model.outgoingBatch.map { " · " + sizeLabel($0.files.reduce(0) { $0 + $1.size }) } ?? "")
         if stopping {
-            stopView { stopping = false } stop: { stopping = false; model.cancelOutgoing() }
+            stopView { stopping = false } stop: { stopping = false; model.cancelOutgoing(userInitiated: true) }
         } else if model.sendStatus == "Preparing…" || model.sendStatus == "Connecting…" {
             hero(model.transferDevice, detail: model.sendStatus)
             title(model.sendStatus == "Preparing…" ? "Preparing files…" : "Connecting…")
@@ -735,6 +735,12 @@ private struct QuickDropPanel: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
+            if known, model.canRetry(on: phone), let batch = model.outgoingBatch,
+               (try? batch.checkRetention()) != nil {
+                quiet("Retry previous transfer (\(countLabel(batch.files.count)))") {
+                    model.retryOutgoing(to: phone)
+                }
+            }
         }
     }
 
@@ -829,34 +835,41 @@ private final class QuickDropDelegate: NSObject, NSApplicationDelegate, UNUserNo
     }
 
     private func openPanel() {
-        // Finish tracking the status item before making the panel key.
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.positionPanel()
-            NSApp.activate()
-            self.panel.makeKeyAndOrderFront(nil)
-            self.panel.orderFrontRegardless()
-            #if QUICKDROP_STREAMING
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                guard let panel = self?.panel else { return }
-                NSLog("QuickDrop panel visible=%d onscreen=%d key=%d size=%.0fx%.0f",
-                      panel.isVisible, panel.occlusionState.contains(.visible), panel.isKeyWindow,
-                      panel.frame.width, panel.frame.height)
-            }
-            #endif
-        }
+        // The status window can briefly have a placeholder frame during launch.
+        DispatchQueue.main.async { [weak self] in self?.presentPanel(attempt: 0) }
     }
-    private func positionPanel() {
-        guard let screen = item.button?.window?.screen ?? NSScreen.main else { return }
-        let bounds = screen.visibleFrame
-        let anchor = item.button.flatMap { button in
-            button.window?.convertToScreen(button.convert(button.bounds, to: nil))
+
+    private func presentPanel(attempt: Int) {
+        guard positionPanel(allowFallback: attempt >= 20) else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                self?.presentPanel(attempt: attempt + 1)
+            }
+            return
         }
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
+    }
+
+    @discardableResult
+    private func positionPanel(allowFallback: Bool = false) -> Bool {
+        guard let screen = item.button?.window?.screen ?? NSScreen.main else { return allowFallback }
+        let bounds = screen.visibleFrame
+        let anchor = item.button.flatMap { button -> NSRect? in
+            guard let window = button.window, window.isVisible else { return nil }
+            let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+            guard !frame.isEmpty, frame.midX > screen.frame.minX + frame.width,
+                  frame.midX < screen.frame.maxX,
+                  abs(frame.maxY - screen.frame.maxY) <= NSStatusBar.system.thickness else { return nil }
+            return frame
+        }
+        guard anchor != nil || allowFallback else { return false }
         let center = anchor?.midX ?? bounds.maxX - 186
         let x = min(max(bounds.minX + 6, center - 180), bounds.maxX - 366)
-        let top = bounds.maxY - 5
-        panel.setFrame(NSRect(x: x.rounded(), y: top - panelHeight, width: 360, height: panelHeight), display: true)
+        panel.setFrame(NSRect(x: x.rounded(), y: bounds.maxY - 5 - panelHeight,
+                              width: 360, height: panelHeight), display: true)
         panel.invalidateShadow()
+        return true
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                            withCompletionHandler completionHandler: @escaping () -> Void) {

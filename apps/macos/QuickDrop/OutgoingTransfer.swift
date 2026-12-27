@@ -80,17 +80,19 @@ extension ReceivePanel {
 
 @MainActor
 extension ReceivePanel {
-    var hasUnfinishedBatch: Bool { outgoingBatch.map { !$0.complete } ?? false }
+    var hasUnfinishedBatch: Bool { outgoingBatch.map { !$0.complete && $0.state != "cancelled" } ?? false }
 
     func restoreOutgoing() {
         do {
             let recovered = try outgoingRecovery.load()
             recoveryError = nil
-            outgoingBatch = recovered?.state == "abandoned" ? nil : recovered
+            outgoingBatch = recovered.flatMap { ["abandoned", "cancelled"].contains($0.state) ? nil : $0 }
             if let batch = outgoingBatch, !batch.complete {
                 completedFiles = batch.receipts.count; totalFiles = batch.files.count
                 transferDevice = batch.destinationName
+                #if !os(macOS)
                 sendStatus = "Transfer interrupted."
+                #endif
             }
         } catch {
             recoveryError = "Transfer recovery could not be read. Preserve outgoing-v2.json and resolve it before sending again."
@@ -98,7 +100,7 @@ extension ReceivePanel {
     }
 
     func canRetry(on phone: NearbyPhones.Phone) -> Bool {
-        guard let batch = outgoingBatch, !batch.complete, !sending, recoveryError == nil else { return false }
+        guard let batch = outgoingBatch, hasUnfinishedBatch, !sending, recoveryError == nil else { return false }
         if let key = batch.receiverKey { return trustStore.key(forTLSPin: phone.fingerprint) == key }
         return phone.fingerprint == batch.destinationPin
     }
@@ -282,9 +284,15 @@ extension ReceivePanel {
         progressDetail = "\(sent) of \(total)"
     }
 
-    func cancelOutgoing() {
+    func cancelOutgoing(userInitiated: Bool = false) {
         guard sending else { return }
         outgoingTask?.cancel()
+        if userInitiated, var batch = outgoingBatch, !batch.complete {
+            // Preserve receipts for the result view, but never resume an explicit stop.
+            batch.state = "cancelled"
+            do { try saveOutgoing(batch) }
+            catch { recoveryError = "Couldn’t save the cancellation." }
+        }
         activeUploader?.close()
         comparisons.forEach { $0.decision.resolve("declined") }
         if let batch = outgoingBatch, let uploader = activeUploader, let identity = signingIdentity {

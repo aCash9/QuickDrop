@@ -211,7 +211,7 @@ During a transfer, both devices show progress. Choose **Minimize** to keep it ru
 
 In these builds, expand the file summary to inspect names and sizes. Open **••• → Paired devices** and use the menu beside a device to forget it. On Android, swipe down or use Back to dismiss the sheet.
 
-After a connection loss, retry the same transfer and accept the new request. QuickDrop checks saved receipts first and verifies the staged prefix against the source before sending the remaining bytes. When Android or Mac receives a cancellation from the sender during a resumable transfer, it shows **Transfer cancelled**. Explicit cancellation can clear unfinished staging. Check Downloads before starting a separate transfer if the final outcome is uncertain.
+After a connection loss, retry the same transfer and accept the new request. On Mac, **Retry previous transfer** appears beside the verified device when it’s nearby. Stopping a transfer explicitly removes that retry option. QuickDrop checks saved receipts first and verifies the staged prefix against the source before sending the remaining bytes. When Android or Mac receives a cancellation from the sender during a resumable transfer, it shows **Transfer cancelled**. Explicit cancellation can clear unfinished staging. Check Downloads before starting a separate transfer if the final outcome is uncertain.
 
 Before release, test files larger than 1 GiB, a 12 GB batch, interrupted transfers, cancellation, low storage and duplicate prevention on physical devices. Single-pass sources of unknown length and iPhone streaming remain future work.
 
